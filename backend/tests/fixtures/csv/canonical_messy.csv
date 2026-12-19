@@ -1,0 +1,6 @@
+ID,CustomerName,Amount,RawDate,AltDate,Flag,Note
+001,"  Alice, Jr.  ","1,250.50",2026-01-02,01/02/2026,TRUE,"He said ""hello"""
+002,"   ",42,2024-02-29,02/29/2024,false,"line 1
+line 2"
+003,"",0,2026-02-29,12/31/2026,yes,
+004,"Café","1e3",2026-06-15,06/15/2026,no,"NAÏVE"

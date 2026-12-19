@@ -22,6 +22,12 @@ data/exports/*
 
 .phase4-backup/
 *.sqlite
+*.bak
+*.db-wal
+*.db-shm
+*.duckdb
+*.duckdb.wal
+data/.duckdb_tmp/
 data/uploads/
 backend/data/uploads/
 uploads/
