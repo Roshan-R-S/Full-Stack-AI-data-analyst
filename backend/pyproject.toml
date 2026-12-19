@@ -16,6 +16,8 @@ dependencies = [
     "alembic>=1.13",
     "reportlab>=4.2,<5",
     "xlsxwriter>=3.2,<4",
+    "duckdb>=1.2,<2",
+    "pyarrow>=18,<25",
 ]
 
 [dependency-groups]
