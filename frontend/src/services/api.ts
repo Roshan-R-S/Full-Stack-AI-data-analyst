@@ -5,6 +5,8 @@ export class ApiError extends Error {
     message: string,
     public readonly status: number,
     public readonly retryAfterSeconds: number | null = null,
+    public readonly code: string | null = null,
+    public readonly payload: Record<string, unknown> | null = null,
   ) {
     super(message);
     this.name = "ApiError";
@@ -62,10 +64,18 @@ async function buildApiError(
   response: Response,
 ): Promise<ApiError> {
   let detail: string | null = null;
+  let code: string | null = null;
+  let rawPayload: Record<string, unknown> | null = null;
 
   try {
     const payload: unknown = await response.json();
     detail = errorDetail(payload);
+    if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+      rawPayload = payload as Record<string, unknown>;
+      if ("code" in rawPayload && typeof rawPayload.code === "string") {
+        code = rawPayload.code;
+      }
+    }
   } catch {
     // A proxy or failed server may send a non-JSON response.
   }
@@ -79,6 +89,9 @@ async function buildApiError(
         ? `Request too large. ${detail}`
         : "Request too large. Reduce the file or request size.",
       status,
+      null,
+      code,
+      rawPayload,
     );
   }
 
@@ -91,6 +104,8 @@ async function buildApiError(
       `Request limit reached.${guidance}`,
       status,
       retry,
+      code,
+      rawPayload,
     );
   }
 
@@ -100,6 +115,9 @@ async function buildApiError(
         ? `Service unavailable. ${detail}`
         : "Service unavailable. Check the local backend and try again.",
       status,
+      null,
+      code,
+      rawPayload,
     );
   }
 
@@ -109,6 +127,9 @@ async function buildApiError(
         ? `Service error. ${detail}`
         : "The backend or AI service could not complete this request.",
       status,
+      null,
+      code,
+      rawPayload,
     );
   }
 
@@ -116,12 +137,18 @@ async function buildApiError(
     return new ApiError(
       "A backend error occurred. Check the FastAPI terminal.",
       status,
+      null,
+      code,
+      rawPayload,
     );
   }
 
   return new ApiError(
     detail ?? `Request failed (HTTP ${status}).`,
     status,
+    retry,
+    code,
+    rawPayload,
   );
 }
 
