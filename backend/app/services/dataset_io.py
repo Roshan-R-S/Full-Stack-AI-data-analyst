@@ -10,6 +10,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import DUCKDB_LOCK_TIMEOUT_SEC, UPLOAD_DIR
+from app.core.errors import StructuredHTTPException, storage_busy_error
 from app.etl.arrow_io import duckdb_table_to_pandas
 from app.etl.duckdb_store import (
     DuckDBStore,
@@ -41,15 +42,8 @@ def csv_path_for(
     return directory / f"{dataset_id}.csv"
 
 
-def _storage_busy_http_error(exc: Exception) -> HTTPException:
-    return HTTPException(
-        status_code=409,
-        detail={
-            "detail": "Another DuckDB operation is in progress. Please retry.",
-            "code": "storage_busy",
-        },
-        headers={"Retry-After": "2"},
-    )
+def _storage_busy_http_error(exc: Exception) -> StructuredHTTPException:
+    return storage_busy_error()
 
 
 def _read_with_dispatch(
@@ -210,9 +204,9 @@ def delete_dataset_artifacts(
             descendants = get_descendant_closure(db, dataset_id)
             if descendants and not cascade:
                 dep_ids = [d.id for d, _ in descendants]
-                raise HTTPException(
+                raise StructuredHTTPException(
                     status_code=409,
-                    detail={
+                    payload={
                         "detail": (
                             "Dataset has dependent processed datasets. "
                             "Pass cascade=true to delete them."
@@ -241,9 +235,9 @@ def delete_dataset_artifacts(
                 if d.storage_status in {"invalid_table_ref", "invalid_storage_state"}
             ]
             if repair_ids:
-                raise HTTPException(
+                raise StructuredHTTPException(
                     status_code=409,
-                    detail={
+                    payload={
                         "detail": (
                             "Dataset storage state requires repair before deletion."
                         ),

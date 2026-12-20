@@ -17,6 +17,8 @@ REQUEST_LIMITS = {
     "export": 30,
     "saved-run": 30,
     "upload": 12,
+    "pipeline-run": 12,
+    "pipeline-preview": 30,
 }
 
 
@@ -69,6 +71,12 @@ def request_bucket(method: str, path: str) -> str | None:
 
     if path == "/api/v1/datasets":
         return "upload"
+
+    if path in {"/api/v1/pipelines/run", "/api/v1/pipelines/ingest"}:
+        return "pipeline-run"
+
+    if path == "/api/v1/pipelines/preview":
+        return "pipeline-preview"
 
     if (
         path.startswith("/api/v1/saved-analyses/")
@@ -132,7 +140,8 @@ class LocalRequestGuard:
 
         max_bytes = (
             UPLOAD_BODY_LIMIT
-            if method == "POST" and path == "/api/v1/datasets"
+            if method == "POST"
+            and path in {"/api/v1/datasets", "/api/v1/pipelines/ingest"}
             else JSON_BODY_LIMIT
         )
 

@@ -83,13 +83,15 @@ class RunOutcome:
 def _truncate_preview_rows(
     df: pd.DataFrame,
     *,
-    max_rows: int = PREVIEW_MAX_OUTPUT_ROWS,
-    max_bytes: int = PREVIEW_MAX_RESPONSE_BYTES,
+    max_rows: int | None = None,
+    max_bytes: int | None = None,
 ) -> tuple[list[dict[str, object]], bool]:
     """Serialize bounded preview rows without _row_id, capping cells and bytes."""
+    effective_max_rows = PREVIEW_MAX_OUTPUT_ROWS if max_rows is None else max_rows
+    effective_max_bytes = PREVIEW_MAX_RESPONSE_BYTES if max_bytes is None else max_bytes
     visible_cols = [c for c in df.columns if c != "_row_id"]
-    truncated = len(df) > max_rows
-    subset = df[visible_cols].head(max_rows)
+    truncated = len(df) > effective_max_rows
+    subset = df[visible_cols].head(effective_max_rows)
 
     raw_rows = json.loads(
         subset.to_json(orient="records", date_format="iso")
@@ -106,7 +108,7 @@ def _truncate_preview_rows(
             else:
                 cleaned[k] = v
         encoded_size = len(json.dumps(cleaned)) + 1
-        if out_rows and byte_total + encoded_size > max_bytes:
+        if out_rows and byte_total + encoded_size > effective_max_bytes:
             truncated = True
             break
         out_rows.append(cleaned)
@@ -274,6 +276,8 @@ def preview_pipeline(
     active_store = get_duckdb_store() if store is None else store
 
     with active_store.read_session(timeout=DUCKDB_LOCK_TIMEOUT_SEC) as conn:
+        # Lock-first metadata revalidation (prevents stale ORM read vs delete race).
+        db.expire_all()
         dataset = db.get(Dataset, dataset_id)
         if dataset is None:
             raise LookupError("Dataset not found.")
@@ -282,9 +286,16 @@ def preview_pipeline(
 
         if dataset.storage_backend == "csv":
             csv_path = upload_dir / f"{dataset.id}.csv"
-            df_full, initial_schema = load_canonical_csv_pandas(csv_path.read_bytes())
+            try:
+                raw_bytes = csv_path.read_bytes()
+            except FileNotFoundError as exc:
+                raise RuntimeError("Stored dataset file is missing.") from exc
+            except OSError as exc:
+                raise OSError("Stored dataset file could not be read.") from exc
+            df_full, initial_schema = load_canonical_csv_pandas(raw_bytes)
         else:
-            assert dataset.duckdb_table is not None
+            if not dataset.duckdb_table:
+                raise RuntimeError("Stored dataset table reference is missing.")
             df_full, initial_schema = duckdb_table_to_pandas(
                 conn,
                 dataset.duckdb_table,
@@ -601,6 +612,7 @@ def execute_pipeline_run(
     output_ref = generate_table_name("processed", "ds", output_id)
 
     with active_store.write_session(timeout=DUCKDB_LOCK_TIMEOUT_SEC) as conn:
+        db.expire_all()
         source_ds = db.get(Dataset, source_dataset_id)
         if source_ds is None:
             raise LookupError("Source dataset not found.")

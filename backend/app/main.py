@@ -8,6 +8,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
 
 from app.api.v1.router import api_router
+from app.core.errors import register_error_handlers
 from app.core.local_security import local_security_middleware
 from app.core.request_limits import LocalRequestGuard
 from app.db.migration_helper import (
@@ -140,5 +141,6 @@ app = FastAPI(
 
 app.add_middleware(LocalRequestGuard)
 app.middleware("http")(local_security_middleware)
+register_error_handlers(app)
 
 app.include_router(api_router, prefix="/api/v1")
