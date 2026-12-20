@@ -267,3 +267,89 @@ def test_migration_against_copy_of_real_local_db(tmp_path: Path):
         }
         assert counts_after == counts_before
         assert after.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0002_etl_duckdb"
+
+
+def test_startup_fresh_db_uses_alembic_not_create_all(tmp_path: Path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.etl.duckdb_store import DuckDBStore
+    from app.main import initialize_database_on_startup
+
+    db_path = tmp_path / "fresh.db"
+    eng = create_engine(f"sqlite+pysqlite:///{db_path.as_posix()}")
+    factory = sessionmaker(bind=eng, expire_on_commit=False)
+    store = DuckDBStore(db_path=tmp_path / "fresh.duckdb", temp_dir=tmp_path / "tmp")
+    try:
+        etl_ready = initialize_database_on_startup(eng, store, factory)
+        assert etl_ready is True
+        assert store.is_open is True
+        with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
+            rev = conn.execute("SELECT version_num FROM alembic_version").fetchone()
+            assert rev == ("0002_etl_duckdb",)
+    finally:
+        store.shutdown(grace_seconds=2.0)
+        eng.dispose()
+
+
+def test_startup_v010_db_is_left_unmodified(tmp_path: Path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.etl.duckdb_store import DuckDBStore
+    from app.main import initialize_database_on_startup
+
+    db_path = tmp_path / "legacy.db"
+    _create_v010_db(db_path, seed_rows=True)
+    eng = create_engine(f"sqlite+pysqlite:///{db_path.as_posix()}")
+    factory = sessionmaker(bind=eng, expire_on_commit=False)
+    store = DuckDBStore(db_path=tmp_path / "legacy.duckdb", temp_dir=tmp_path / "tmp")
+    try:
+        etl_ready = initialize_database_on_startup(eng, store, factory)
+        assert etl_ready is False
+        assert store.is_open is False
+        check = verify_v010_baseline_schema(db_path)
+        assert check.ok, check.differences
+    finally:
+        store.shutdown(grace_seconds=2.0)
+        eng.dispose()
+
+
+def test_startup_refuses_incompatible_and_stale_revision_dbs(tmp_path: Path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.etl.duckdb_store import DuckDBStore
+    from app.main import initialize_database_on_startup
+
+    # 1. Unversioned incompatible DB.
+    bad_db = tmp_path / "incompatible.db"
+    with sqlite3.connect(bad_db) as conn:
+        conn.execute("CREATE TABLE mystery (id INTEGER PRIMARY KEY)")
+    eng_bad = create_engine(f"sqlite+pysqlite:///{bad_db.as_posix()}")
+    store_bad = DuckDBStore(db_path=tmp_path / "bad.duckdb", temp_dir=tmp_path / "t1")
+    try:
+        with pytest.raises(IncompatibleSchemaError, match="incompatible unversioned"):
+            initialize_database_on_startup(
+                eng_bad, store_bad, sessionmaker(bind=eng_bad)
+            )
+        assert store_bad.is_open is False
+    finally:
+        store_bad.shutdown(grace_seconds=2.0)
+        eng_bad.dispose()
+
+    # 2. Stamped at old Alembic revision (behind head).
+    stale_db = tmp_path / "stale.db"
+    _create_v010_db(stale_db)
+    command.stamp(build_alembic_config(stale_db), "0001_baseline")
+    eng_stale = create_engine(f"sqlite+pysqlite:///{stale_db.as_posix()}")
+    store_stale = DuckDBStore(db_path=tmp_path / "stale.duckdb", temp_dir=tmp_path / "t2")
+    try:
+        with pytest.raises(IncompatibleSchemaError, match="does not match expected head"):
+            initialize_database_on_startup(
+                eng_stale, store_stale, sessionmaker(bind=eng_stale)
+            )
+        assert store_stale.is_open is False
+    finally:
+        store_stale.shutdown(grace_seconds=2.0)
+        eng_stale.dispose()

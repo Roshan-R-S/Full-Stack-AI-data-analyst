@@ -425,3 +425,58 @@ class PipelineRunListResponse(BaseModel):
     total: StrictInt = Field(ge=0)
     limit: StrictInt = Field(ge=1)
     offset: StrictInt = Field(ge=0)
+
+
+class DatasetOutput(BaseModel):
+    """Public dataset representation excluding internal DuckDB table names."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: StrictStr
+    filename: StrictStr
+    row_count: StrictInt = Field(ge=0)
+    column_count: StrictInt = Field(ge=0)
+    layer: Literal["raw", "processed"]
+    storage_backend: Literal["csv", "duckdb", "csv+duckdb"]
+    storage_status: StorageStatus
+    parent_dataset_id: StrictStr | None
+    pipeline_run_id: StrictStr | None
+    ingestion_mode: Literal["raw", "etl", "elt"]
+    uploaded_at: StrictStr
+
+
+class PreviewColumn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: StrictStr
+    dtype: StrictStr
+
+
+class PipelinePreviewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dataset_id: StrictStr
+    mode: PipelineMode
+    sample_limited: StrictBool
+    sampled_rows: StrictInt = Field(ge=0)
+    total_rows: StrictInt = Field(ge=0)
+    preview_truncated: StrictBool
+    before_columns: list[PreviewColumn]
+    after_columns: list[PreviewColumn]
+    before_rows: list[dict[str, object]]
+    after_rows: list[dict[str, object]]
+    validation_report: ValidationReport
+    warnings: list[StrictStr] = Field(default_factory=list)
+
+
+class PipelineRunResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: StrictStr
+    pipeline_id: StrictStr | None
+    mode: PipelineMode
+    status: Literal["succeeded"]
+    source_dataset_id: StrictStr | None
+    output_dataset: DatasetOutput
+    duration_ms: StrictInt = Field(ge=0)
+    validation_report: ValidationReport

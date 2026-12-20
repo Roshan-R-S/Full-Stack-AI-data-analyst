@@ -1,169 +1,68 @@
 # Product Roadmap
 
-> **Project:** Full Stack AI Data Analyst
-> **Snapshot:** 2026-10-17
-> **Status:** Implemented local-development MVP with tested feature upgrades pushed to `main`.
-> **Planning note:** Future work below is a proposal, not a claim that it is shipped or committed to a calendar date.
+> **Project:** DATA / ANALYST
+> **Current release:** `v0.2.0` (branch `feat/etl-v020`)
+> **Note:** Future items below are proposals, not shipped commitments or scheduled dates.
 
-## 1. Direction
+## 1. Completed Milestones
 
-The project has moved past its first functional MVP. The next stage is to make the **existing application more polished, observable, maintainable and safe for its intended local use**, while preserving its central promise: Gemini helps interpret a question; Pandas calculates the actual answer.
+### `v0.1.0` — Verified Analytics MVP
+- FastAPI, React 19 / TypeScript / Vite 8, SQLite, local security middleware & request limits.
+- CSV dataset upload, preview, profile, and validation.
+- Deterministic Pandas analysis, saved analyses, persistent AI Chat conversations.
+- Dashboard with KPIs, 6 chart modes, CSV/PDF/single-chart Excel/multi-chart Excel exports.
+- Earlier shipped feature commits on `main`:
+  - [`d5f8690`](https://github.com/Roshan-R-S/Full-Stack-AI-data-analyst/commit/d5f8690) — Bounded CSV caching (`2` entries / `64 MiB`) and unit tests
+  - [`d5dd4a9`](https://github.com/Roshan-R-S/Full-Stack-AI-data-analyst/commit/d5dd4a9) — Local dataset-overview AI Chat prompts and regression tests
+  - [`5f59d44`](https://github.com/Roshan-R-S/Full-Stack-AI-data-analyst/commit/5f59d44) — Additional chart modes, editable native Excel chart export, smooth navigation
+- GitHub Actions CI (`ruff`, `pytest`, `vitest`, `vite build`).
 
-We should not begin a separate rewrite or add complex cloud infrastructure just to document or package the project.
+### `v0.2.0` — Shared ETL/ELT Engine + DuckDB (`feat/etl-v020`)
+- **Phases 0–1 (`ce027b8`):** WAL-safe backup, Alembic `0001_baseline` + `0002_etl_duckdb`, strict `v0.1.0` baseline fingerprint verification, canonical CSV contract, strict Pydantic schemas for 8 core steps, validator & fixtures.
+- **Phase 2 (`d36b29a`):** Pinned `duckdb==1.5.6` and `pyarrow==24.0.0`, SQL identifier escaping, Arrow null-bitmap I/O, quality reporting, Pandas `ETL` and DuckDB `ELT` runners, full parity test matrix.
+- **Phase 3 (`7054c9a`):** ORM models (`Pipeline`, `PipelineRun`, `PendingCleanup`, lineage columns on `Dataset`), `WriterPreferringRWLock` + `DuckDBStore`, transactional engine, bidirectional startup recovery, `read_dataset_df()` / `read_pipeline_input_df()`, leaves-first cascade deletion, Alembic-only startup lifecycle.
+- **Phase 4 (`b5fc05a`):** Exact 10 `/api/v1/pipelines` REST endpoints, rate/upload limits, shared `StructuredHTTPException` top-level `409` envelope, lock-first revalidation.
+- **Phase 5 (`319426b`):** `05 / PIPELINES` workspace, 8-step visual editor (`CsvListInput`), ETL/ELT mode toggle, preview diff & validation report, run history & details, `DatasetsPage` lineage badges & two-step cascade-delete dialog.
+- **Phase 6 (`6783373` + doc enrichment):** Version bumps to `0.2.0` (incl. lockfiles & `/health`), `RunHistoryPanel` `.action-row` spacing polish, isolated HTTP + Playwright MCP E2E verification (`176` backend / `54` frontend tests passing), complete documentation refresh, `CHANGELOG.md`, and `docs/RELEASE_NOTES_v0.2.0.md`.
 
-## 2. Current milestone snapshot
+## 2. Proposed Post-`v0.2.0` Work
 
-| Milestone | Status | What exists |
-|---|---|---|
-| Foundation | Complete | FastAPI, React/TypeScript, Vite, SQLite, local development setup |
-| CSV dataset workspace | Complete | Upload, list, preview, profile, delete, validation |
-| Pandas analysis | Complete | Typed plans, filters, aggregation, grouping, ordering, limits |
-| Gemini AI analyst | Complete within supported scope | Structured planning, verified execution, evidence-grounded explanations |
-| Dashboard and charts | Complete within supported scope | KPIs, filtered/grouped analytics, six chart modes |
-| Persistent conversations | Complete | SQLite-backed message history, list/view/rename/delete |
-| Saved analyses | Complete | Save, load, update, rerun, rename and delete plans |
-| CSV and PDF exports | Complete | Verified result downloads |
-| Excel chart exports | Complete | Native editable Excel charts from Dashboard and Analysis |
-| Dataset-overview prompts | Complete | Recognized descriptive questions answered locally |
-| CSV caching | Complete | Bounded 2-entry / 64 MiB in-process cache with copy isolation |
-| Smooth navigation | Complete | View transitions and reduced-motion-aware scrolling |
-| Automated baseline | Complete | 75 backend tests, 18 frontend tests, Ruff and Vite build passing in latest verified run |
-| Documentation refresh | In progress | Root README refresh and the six `docs/` references |
-| Production deployment | Not started | Current security model is explicitly local-only |
+### Performance & Scalability
+- [ ] Benchmark worst-case `10 MiB / 100k rows / 100 cols` memory & latency across Pandas ETL, DuckDB ELT, PDF, and Excel exports before raising caps.
+- [ ] Push `/api/v1/analysis` aggregations directly into DuckDB SQL for DuckDB-backed datasets.
+- [ ] Narrow the `ETL` exclusive `DUCKDB_RW_LOCK` window so concurrent reads aren't blocked during in-memory Pandas work.
 
-## 3. Recent shipped work
+### Additional ETL/ELT Capabilities
+- [ ] Excel (`.xlsx`) and Parquet ingestion connectors with independent validation.
+- [ ] External database / API connectors.
+- [ ] Additional deterministic steps: statistical `fill_nulls` (`mean`/`median`/`mode`), `replace_values`, `derive_column`, `title` case, multi-dataset `JOIN`s.
+- [ ] CSV-upload dry-run preview before committing ingest.
+- [ ] Scheduled/recurring pipelines and background execution queue.
+- [ ] AI-assisted structured pipeline step suggestions (validated strictly before execution).
 
-The following three feature commits were pushed to `main` in the reported verification session:
+### UX, Accessibility & Quality
+- [ ] Capture versioned real UI screenshots and a short walkthrough/demo.
+- [ ] Multi-level interactive DAG visualization for deep dataset lineage trees.
+- [ ] Sequential column-name tracking inside `StepEditor` dropdown suggestions after `rename_columns`.
+- [ ] Audit contrast, keyboard focus order, and narrow-screen overflow across all 5 workspaces.
+- [ ] Add `RunHistoryPanel` filter/pagination React component tests and live Gemini smoke check (when API key is provided).
+- [ ] Resolve `StarletteDeprecationWarning` (`httpx` → `httpx2`) and pre-existing `/favicon.ico` 404.
 
-| Commit | Area | Summary |
-|---|---|---|
-| [`d5f8690`](https://github.com/Roshan-R-S/Full-Stack-AI-data-analyst/commit/d5f8690) | Performance | Bounded CSV caching and unit tests |
-| [`d5dd4a9`](https://github.com/Roshan-R-S/Full-Stack-AI-data-analyst/commit/d5dd4a9) | AI chat | Dataset-overview questions and regression tests |
-| [`5f59d44`](https://github.com/Roshan-R-S/Full-Stack-AI-data-analyst/commit/5f59d44) | Visualization/export | More chart modes, editable Excel chart export, smooth navigation, tests |
+### Multi-User or Hosted Deployment (Requires Separate Design)
+- [ ] Authentication, accounts, session handling, RBAC, and per-user dataset isolation.
+- [ ] TLS, secure object storage, per-client quotas, audit logging, secret management, and incident procedures.
 
-**Verification snapshot:** backend `75 passed, 1 warning`; frontend `18 passed`; Ruff clean; frontend production build succeeded; six browser checks passed. The warning concerns a Starlette/httpx TestClient deprecation, not a failing product test.
+*Localhost restrictions do not substitute for any of the hosting requirements above.*
 
-## 4. Phase 8A — Documentation and project presentation
+## 3. Release Checklist
 
-**Status:** In progress.
+- [ ] `git status --short` clean on target branch.
+- [ ] Backend: `uv run --project .\backend ruff check .\backend\app .\backend\migrations .\backend\tests` and `pytest -q`.
+- [ ] Frontend: `npm.cmd --prefix .\frontend run test`, `typecheck`, and `build`.
+- [ ] Isolated E2E verified; no committed credentials, real datasets, `data/app.db`, `*.bak`, or `*.duckdb`.
+- [ ] Version metadata consistent across `pyproject.toml`, `uv.lock`, `main.py`, `health.py`, `package.json`, `package-lock.json`, and footer.
+- [ ] Docs, links, `CHANGELOG.md`, and release notes verified before tagging/publishing.
 
-### Deliverables
+## 4. References
 
-- [x] Identify outdated README statements (test counts, persistence and exports).
-- [x] Prepare updated root README content.
-- [x] Draft accurate documentation for APIs, architecture, database, PRD, roadmap and security.
-- [ ] Add finished Markdown files to the repository's existing `docs/` directory.
-- [ ] Make the root README link to all six documents.
-- [ ] Capture actual screenshots of Datasets, Analysis, AI Chat and Dashboard and add them to versioned assets.
-- [ ] Recheck Markdown links/diagrams on GitHub rendering.
-- [ ] Commit and push documentation-only changes.
-
-**Definition of done:** All documentation links resolve; statements match the code; no placeholder credentials or mock UI images are presented as real screenshots.
-
-## 5. Phase 8B — Frontend polish, usability and accessibility
-
-**Status:** Proposed.
-
-### Priority tasks
-
-- [ ] Review layouts and overflow on narrow screens, tablets and desktop.
-- [ ] Audit keyboard focus order, button labels, form errors and table accessibility.
-- [ ] Add or improve `aria-live` announcements for async states and export failures.
-- [ ] Ensure chart insights remain understandable through accessible data tables.
-- [ ] Check color contrast in dark and light mode, especially muted metadata and multicolored charts.
-- [ ] Examine perceived loading speed, skeletons or lightweight progress messaging for large CSVs.
-- [ ] Check navigation transitions with reduced-motion enabled.
-- [ ] Improve empty, error and long-running states without hiding verified results.
-
-**Definition of done:** A short reproducible interaction checklist works on common viewport sizes and keyboard-only navigation; no visual regressions in existing workflows.
-
-## 6. Phase 8C — Expand regression coverage and CI quality gates
-
-**Status:** Proposed.
-
-- [ ] Add React component tests for chart-mode eligibility and chart-mode selection.
-- [ ] Test Excel-export handler wiring: present in Analysis/Dashboard, absent in AI Chat.
-- [ ] Add browser-level end-to-end smoke tests for CSV upload → Analysis → export.
-- [ ] Exercise dataset deletion when SQLite and filesystem operations fail independently.
-- [ ] Extend Excel tests to cover all supported chart types and partial-result metadata.
-- [ ] Verify CSV/Excel formula defenses across more malicious-looking input strings.
-- [ ] Ensure CI runs backend Ruff + pytest and frontend Vitest + TypeScript/build consistently.
-- [ ] Review and address the Starlette TestClient dependency deprecation when a compatible supported upgrade exists.
-
-**Definition of done:** CI fails on genuine regressions and all new tests can run in a clean clone using documented commands.
-
-## 7. Phase 8D — Performance and reliability
-
-**Status:** Proposed. CSV caching has already shipped; this phase verifies and extends it as needed.
-
-- [ ] Benchmark upload, preview, profile, analysis and export at representative file sizes.
-- [ ] Measure repeat-read cache effectiveness and memory use under realistic workloads.
-- [ ] Profile charts with high-cardinality groupings and confirm behavior when results are truncated.
-- [ ] Audit PDF and Excel generation cost for maximum permitted result sizes.
-- [ ] Add cancellation/timeout handling or clear progress states where synchronous work is noticeable.
-- [ ] Review local database backups and recovery after unclean shutdown.
-- [ ] Document any measured bottlenecks before introducing additional dependencies.
-
-**Definition of done:** Performance recommendations cite measured timings/memory; no claim of a speedup without evidence.
-
-## 8. Phase 8E — Security and release readiness
-
-**Status:** Proposed.
-
-- [ ] Review local-only Host/Origin/CORS assumptions and HTTP request limits.
-- [ ] Validate Gemini configuration and ensure failures remain understandable.
-- [ ] Check `.gitignore`, backup paths, build assets and release files for secrets/private datasets.
-- [ ] Document security limitations and responsible handling of sensitive CSVs.
-- [ ] Align version numbers (FastAPI app, health endpoint, backend package and frontend package) before tagging a release.
-- [ ] Prepare a changelog, release notes and a reproducible clean-clone setup guide.
-- [ ] Tag a release only after documentation and regression checks pass.
-
-**Definition of done:** A first-time contributor can clone, configure, run and test the app; release notes accurately state supported features and limitations.
-
-## 9. Optional future directions (not committed)
-
-### Richer analytics
-
-- [ ] Additional file imports such as XLSX/Parquet with independent validation.
-- [ ] More advanced but still deterministic analysis operators.
-- [ ] Better date parsing/semantic axes and configurable chart labels.
-- [ ] Export history and reproducible run provenance.
-
-### More sophisticated AI
-
-- [ ] Clearer unsupported-question guidance and better planner diagnostics.
-- [ ] Retrieval-based knowledge sources if a real use case for schema/data dictionary context emerges.
-- [ ] Evaluation suite measuring planner correctness against known datasets and questions.
-- [ ] Model-fallback behavior only after careful cost and data-sharing analysis.
-
-### Multi-user or hosted deployment (requires separate design)
-
-- [ ] Authentication, accounts, session handling, authorization and dataset ownership checks.
-- [ ] Secure object storage, per-user data isolation, quotas, audit logs, monitoring and backups.
-- [ ] Production deployment architecture, TLS, secret management, scheduled data retention and incident procedures.
-- [ ] Schema migrations, stronger relational integrity and concurrency testing.
-
-**Warning:** The current API's local security checks do **not** substitute for any of these hosting requirements. A direct public deployment is not a supported phase of the present codebase.
-
-## 10. Release checklist
-
-Use this before publishing a new GitHub release:
-
-- [ ] `git status --short` is clean before release work.
-- [ ] Backend: `uv run --project .\backend ruff check .\backend\app .\backend\tests`.
-- [ ] Backend: `uv run --project .\backend pytest -q`.
-- [ ] Frontend: `npm.cmd --prefix .\frontend run test`.
-- [ ] Frontend: `npm.cmd --prefix .\frontend run build`.
-- [ ] Manual validation of dataset upload, analysis, AI Chat, saved plans and exported files.
-- [ ] Documentation links, screenshots, `.env.example`, local-only disclaimers and prerequisites checked.
-- [ ] No committed credentials, real uploaded datasets or local database copies.
-- [ ] Commit changelog/release notes and confirm target commit on `main`.
-- [ ] Publish a versioned tag/release only after all items pass.
-
-## 11. Current next action
-
-**Finish Phase 8A**: download/place the six Markdown files in `docs/`, link them from the root README, check `git diff --check`, then commit and push documentation separately. Afterwards begin the Phase 8B UI/accessibility pass.
-
-## 12. References
-
-[README](../README.md) · [PRD](PRD.md) · [Architecture](ARCHITECTURE.md) · [API](API.md) · [Database](DATABASE.md) · [Security](SECURITY.md)
+[Root README](../README.md) · [PRD](PRD.md) · [Architecture](ARCHITECTURE.md) · [API](API.md) · [Database](DATABASE.md) · [Security](SECURITY.md) · [Release Notes v0.2.0](RELEASE_NOTES_v0.2.0.md)

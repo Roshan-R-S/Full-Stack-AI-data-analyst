@@ -37,9 +37,10 @@ export function getDatasetProfile(
   );
 }
 
-export function deleteDataset(id: string): Promise<void> {
+export function deleteDataset(id: string, cascade = false): Promise<void> {
+  const query = cascade ? "?cascade=true" : "";
   return apiJson<void>(
-    `/datasets/${encodeURIComponent(id)}`,
+    `/datasets/${encodeURIComponent(id)}${query}`,
     { method: "DELETE" },
   );
 }

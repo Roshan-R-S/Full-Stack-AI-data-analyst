@@ -3,7 +3,9 @@ import UploadZone from "../components/upload/UploadZone";
 import DatasetTable from "../components/datasets/DatasetTable";
 import ColumnInspector from "../components/datasets/ColumnInspector";
 import LoadingSkeleton from "../components/common/LoadingSkeleton";
+import { DatasetBadges, LineageSummary } from "../components/pipelines/LineageBadge";
 import { useActiveDataset } from "../services/activeDataset";
+import { ApiError } from "../services/api";
 
 import {
   listDatasets,
@@ -17,6 +19,8 @@ import type {
   Dataset,
   DatasetPreview,
   DatasetProfile,
+  HasDependentsErrorPayload,
+  RepairRequiredErrorPayload,
 } from "../types/dataset";
 
 export default function DatasetsPage() {
@@ -40,6 +44,11 @@ export default function DatasetsPage() {
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState("[READY]");
   const [error, setError] = useState("");
+  const [cascadePrompt, setCascadePrompt] =
+    useState<HasDependentsErrorPayload | null>(null);
+  const [repairAlert, setRepairAlert] =
+    useState<RepairRequiredErrorPayload | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -144,6 +153,47 @@ export default function DatasetsPage() {
     setActiveDatasetId(id);
     setPage(1);
     setError("");
+    setCascadePrompt(null);
+    setRepairAlert(null);
+  }
+
+  async function finalizeDelete(id: string, cascade: boolean) {
+    setDeleting(true);
+    setError("");
+    setRepairAlert(null);
+    try {
+      await deleteDataset(id, cascade);
+      const removedIds = new Set<string>([id]);
+      if (cascade && cascadePrompt) {
+        for (const dep of cascadePrompt.dependents) {
+          removedIds.add(dep.id);
+        }
+      }
+
+      const remaining = datasets.filter((item) => !removedIds.has(item.id));
+      setDatasets(remaining);
+      setActiveDatasetId(remaining[0]?.id ?? "");
+      setPage(1);
+      setCascadePrompt(null);
+      setStatus(cascade ? "[CASCADE DELETE COMPLETE]" : "[DATASET DELETED]");
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 409 && err.payload) {
+        if (err.code === "has_dependents") {
+          setCascadePrompt(err.payload as unknown as HasDependentsErrorPayload);
+          setStatus("[CONFIRM CASCADE DELETE]");
+          return;
+        }
+        if (err.code === "repair_required") {
+          setRepairAlert(err.payload as unknown as RepairRequiredErrorPayload);
+          setCascadePrompt(null);
+          setStatus("[REPAIR REQUIRED]");
+          return;
+        }
+      }
+      setError(err instanceof Error ? err.message : "Delete failed");
+    } finally {
+      setDeleting(false);
+    }
   }
 
   async function handleDelete() {
@@ -156,23 +206,7 @@ export default function DatasetsPage() {
       return;
     }
 
-    try {
-      await deleteDataset(selectedId);
-
-      const remaining = datasets.filter(
-        (item) => item.id !== selectedId,
-      );
-
-      setDatasets(remaining);
-      setActiveDatasetId(remaining[0]?.id ?? "");
-      setPage(1);
-      setStatus("[DATASET DELETED]");
-      setError("");
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Delete failed",
-      );
-    }
+    await finalizeDelete(selectedId, false);
   }
 
   const selectedDataset = datasets.find(
@@ -229,6 +263,7 @@ export default function DatasetsPage() {
                       {dataset.row_count.toLocaleString()} ROWS /{" "}
                       {dataset.column_count} COLS
                     </small>
+                    <DatasetBadges dataset={dataset} compact />
                   </span>
                 </button>
               ))}
@@ -249,16 +284,76 @@ export default function DatasetsPage() {
                 <div>
                   <p className="eyebrow">ACTIVE DATASET</p>
                   <h2>{selectedDataset.filename}</h2>
+                  <DatasetBadges dataset={selectedDataset} />
+                  <LineageSummary
+                    dataset={selectedDataset}
+                    datasets={datasets}
+                    onSelectDataset={selectDataset}
+                  />
                 </div>
 
                 <button
                   className="nd-outline danger-action"
                   type="button"
+                  disabled={deleting}
                   onClick={() => void handleDelete()}
                 >
-                  DELETE
+                  {deleting ? "DELETING..." : "DELETE"}
                 </button>
               </div>
+
+              {cascadePrompt && (
+                <div className="cascade-confirm-panel" role="alertdialog" aria-labelledby="cascade-title">
+                  <div className="section-heading">
+                    <span id="cascade-title">DEPENDENT DATASETS FOUND</span>
+                    <span>CASCADE REQUIRED</span>
+                  </div>
+                  <p>{cascadePrompt.detail}</p>
+                  <ul className="dependent-list">
+                    {cascadePrompt.dependents.map((dep) => (
+                      <li key={dep.id}>
+                        <strong>{dep.filename}</strong>{" "}
+                        <small>
+                          ({dep.layer.toUpperCase()} / depth {dep.depth})
+                        </small>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="meta-note">
+                    AFFECTED: {cascadePrompt.dependent_counts.datasets} dependent dataset(s),{" "}
+                    {cascadePrompt.dependent_counts.conversations} conversation(s),{" "}
+                    {cascadePrompt.dependent_counts.saved_analyses} saved analysis(es).
+                  </p>
+                  <div className="action-row">
+                    <button
+                      type="button"
+                      className="nd-outline danger-action"
+                      disabled={deleting}
+                      onClick={() => void finalizeDelete(selectedDataset.id, true)}
+                    >
+                      {deleting ? "DELETING..." : "CASCADE DELETE ALL"}
+                    </button>
+                    <button
+                      type="button"
+                      className="nd-outline"
+                      disabled={deleting}
+                      onClick={() => {
+                        setCascadePrompt(null);
+                        setStatus("[READY]");
+                      }}
+                    >
+                      CANCEL
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {repairAlert && (
+                <div className="inline-error" role="alert">
+                  [REPAIR REQUIRED] {repairAlert.detail} Affected IDs:{" "}
+                  {repairAlert.dataset_ids.join(", ")}
+                </div>
+              )}
 
               <div className="metrics-grid">
                 <div className="dataset-metric">

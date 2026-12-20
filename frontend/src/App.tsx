@@ -4,9 +4,10 @@ import DatasetsPage from "./pages/DatasetsPage";
 import AnalystPage from "./pages/AnalystPage";
 import ChatPage from "./pages/ChatPage";
 import DashboardPage from "./pages/DashboardPage";
+import PipelinesPage from "./pages/PipelinesPage";
 
 type Theme = "dark" | "light";
-type View = "datasets" | "analysis" | "ai" | "dashboard";
+type View = "datasets" | "analysis" | "ai" | "dashboard" | "pipelines";
 type ApiStatus = "checking" | "online" | "offline";
 
 function systemTheme(): Theme {
@@ -92,6 +93,12 @@ export default function App() {
       description:
         "Ask natural-language analytical questions and inspect verified results.",
     },
+    pipelines: {
+      number: "MODULE 05 / PIPELINE ENGINE",
+      title: "TRANSFORM DATA.",
+      description:
+        "Build, preview and run reusable ETL (Pandas) and ELT (DuckDB SQL) pipelines.",
+    },
   };
 
   const page = pages[view];
@@ -133,6 +140,7 @@ export default function App() {
           ["analysis", "02 / ANALYSIS"],
           ["ai", "03 / AI CHAT"],
           ["dashboard", "04 / DASHBOARD"],
+          ["pipelines", "05 / PIPELINES"],
         ] as const).map(([id, label]) => (
           <button
             key={id}
@@ -158,11 +166,14 @@ export default function App() {
         {view === "analysis" && <AnalystPage />}
         {view === "ai" && <ChatPage />}
         {view === "dashboard" && <DashboardPage />}
+        {view === "pipelines" && (
+          <PipelinesPage onOpenDatasets={() => setView("datasets")} />
+        )}
         </div>
       </main>
 
       <footer className="footer">
-        <span>AI DATA ANALYST / PHASE 05</span>
+        <span>DATA / ANALYST — v0.2.0</span>
         <span>BUILT FOR CLARITY.</span>
       </footer>
     </div>

@@ -24,7 +24,7 @@ def run_analysis(
 
     get_dataset_or_404(dataset_id, db)
 
-    df = read_stored_dataset(dataset_id)
+    df = read_stored_dataset(dataset_id, db)
 
     try:
         return execute_analysis(df, request)

@@ -1,243 +1,166 @@
 # System Architecture
 
-> **Full Stack AI Data Analyst** — implementation-oriented architecture of the local-development MVP, reviewed against repository `main` on 2026-10-17.
+> **DATA / ANALYST (`v0.2.0`)** — implementation-oriented architecture of the local-first data engineering and analytics application.
 
 ## 1. Overview
 
-The application separates presentation, API validation, deterministic analytics, optional AI planning/explanation, and local persistence. **AI does not compute the authoritative numerical answer**: Pandas does. The project currently targets a single user running the stack on their own computer.
+`v0.2.0` adds a **shared declarative ETL/ELT pipeline engine**, **DuckDB** analytical storage, and **Alembic** migrations alongside the existing React + FastAPI + Pandas + SQLite stack. **AI does not compute authoritative numerical answers**: Pandas and DuckDB SQL do.
 
 ```mermaid
 flowchart TD
-    User[Local user / browser] --> UI[React + TypeScript / Vite]
-    UI -->|/api/v1 requests| API[FastAPI]
-    API --> Guard[Local host / origin and request guard]
-    Guard --> Routers[Versioned API routers]
-    Routers --> DatasetSvc[Dataset upload, profile and cache]
-    Routers --> Analytics[Plan validation + Pandas execution]
-    Routers --> Chat[AI orchestration]
-    Routers --> Exports[CSV / PDF / Excel exporters]
-    Chat --> Analytics
-    Chat -->|schema, question / verified evidence| Gemini[Google Gemini API]
-    Routers --> SQLite[(SQLite metadata, chats and plans)]
-    DatasetSvc --> CSV[(Local CSV files)]
-    Analytics --> DatasetSvc
-    Exports --> Analytics
+    User[Local User / Browser] --> UI[React 19 + TypeScript 7 + Vite 8]
+    UI -->|/api/v1| API[FastAPI + LocalRequestGuard + StructuredHTTPException]
+    API --> Datasets[Datasets / Analysis / Chat / Saved Analyses / Exports]
+    API --> Pipelines[Pipelines API /api/v1/pipelines]
+    Pipelines --> Engine[etl/engine.py]
+    Engine --> Lock[Writer-Preferring DUCKDB_RW_LOCK]
+    Lock --> ETL[Pandas Runner -> PyArrow -> processed._tmp_*]
+    Lock --> ELT[DuckDB Runner -> raw.ds_* -> SQL -> processed._tmp_*]
+    ETL --> Promote[Promote processed.ds_* + Single SQLite Finalization Tx]
+    ELT --> Promote
+    Promote --> Bridge[services/dataset_io.py read_dataset_df / read_pipeline_input_df]
+    Bridge --> Datasets
+    Datasets --> Cache[Legacy CSV Cache 2 items / 64 MiB]
+    Datasets -->|schema, question / verified evidence| Gemini[Google Gemini API]
+    Datasets --> SQLite[(SQLite data/app.db)]
+    Promote --> SQLite
+    Promote --> DuckDB[(DuckDB data/analytics.duckdb)]
 ```
-
-The guard is implemented as middleware around the FastAPI application. For clarity, the diagram shows it between requests and route handlers. The diagram does not imply any cloud storage or server-side authentication.
 
 ## 2. Technologies
 
 | Responsibility | Implementation |
 |---|---|
-| Client UI | React 19, TypeScript, Vite 8 |
-| Charts | Recharts 3; chart module lazy loading |
-| UI design | Custom CSS, Nothing-inspired monochrome design, dark/light mode |
+| Client UI | React 19, TypeScript 7, Vite 8 |
+| Charts | Recharts 3 (lazy-loaded) |
+| UI design | Tailwind CSS 4, custom CSS, Nothing-inspired monochrome design, dark/light mode |
 | HTTP | Browser Fetch API; Vite `/api` proxy in development |
 | Web API | FastAPI and Pydantic |
-| Computation | Pandas and NumPy |
-| AI | `google-genai` SDK and Google Gemini API |
-| Persistence | SQLite + SQLAlchemy ORM |
-| CSV parsing | Pandas CSV loader with input limits |
-| In-process optimization | Bounded, fingerprint-checked CSV DataFrame cache |
-| PDF | ReportLab |
-| Excel | XlsxWriter with native Excel charts |
-| Backend tooling | Python 3.12, uv, pytest, Ruff |
-| Frontend tests | Vitest; TypeScript compilation and Vite build |
+| Computation & ETL/ELT | Pandas, NumPy, DuckDB (`1.5.6`), PyArrow (`24.0.0`) |
+| AI | `google-genai` SDK and Google Gemini API (optional) |
+| Persistence & migrations | SQLite + SQLAlchemy ORM + Alembic (`0001_baseline`, `0002_etl_duckdb`) |
+| In-process cache | Bounded, fingerprint-checked CSV DataFrame cache (`2` entries / `64 MiB`) |
+| PDF / Excel | ReportLab, XlsxWriter (native editable Excel charts) |
+| Tooling | Python 3.12, `uv`, pytest, Ruff, Vitest, GitHub Actions |
 
-## 3. Runtime topology
+## 3. Runtime Topology
 
-Local development uses two processes:
+Local development runs two processes (single worker required for DuckDB):
 
 ```text
 Browser http://localhost:5173
   |
   +-- Vite development frontend
          |
-         +-- /api/* proxy --> FastAPI http://127.0.0.1:8000
+         +-- /api/* proxy --> FastAPI http://127.0.0.1:8000 (--workers 1)
                                   |
-                                  +-- data/app.db (SQLite)
-                                  +-- data/uploads/<uuid>.csv
+                                  +-- data/app.db           (SQLite OLTP metadata)
+                                  +-- data/analytics.duckdb (DuckDB raw.* / processed.*)
+                                  +-- data/.duckdb_tmp/     (DuckDB spill dir)
+                                  +-- data/uploads/<id>.csv (raw & ELT CSV retention)
                                   +-- optional Gemini HTTPS requests
 ```
 
-The backend reads paths derived from `backend/app/core/config.py`; the SQLite file and CSV upload directory are under the repository's **root `data/` directory**, not the `backend/` directory. Python dependencies are managed through `backend/pyproject.toml` and `backend/uv.lock`. In the UI, data-driven pages are switched through application state rather than an external router.
+Paths derive from `backend/app/core/config.py` under the repository root's `data/` directory. Backend `.env` values (`GEMINI_API_KEY`, optional `GEMINI_MODEL`) are loaded by `backend/app/ai/client.py`.
 
-### Recommended local launch (Windows PowerShell)
+## 4. ETL vs. ELT Execution & Data Flow
 
-Terminal 1:
+Both modes share `PipelineSpec` (`etl/schemas.py`), sequential exact-case schema validation (`etl/validator.py`), canonical all-text UTF-8/RFC-4180 CSV pre-validation (`etl/csv_contract.py`), and `ValidationReport` aggregation (`etl/quality.py`):
 
-```powershell
-Set-Location D:\full-stack-ai-data-analyst
-uv sync --project .\backend --python 3.12
-uv run --project .\backend uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 --reload
-```
+- **Canonical `_row_id`:** Every canonical CSV load assigns monotonic `BIGINT` `_row_id` starting at `0` in logical data-record order (in DuckDB `1.5.6`, `read_csv` does not accept `file_row_number`, so `_write_ordinal_csv()` writes logical ordinals during `csv.reader` pre-validation). Existing processed tables retain `_row_id` across chained `A → B → C` runs. All DuckDB→Pandas reads order by `"_row_id" ASC`.
+- **Two distinct read boundaries (`services/dataset_io.py`):**
+  - `read_dataset_df()` — public bridge used by Datasets, Analysis, AI Chat, Dashboard, and Exports; **always strips `_row_id`**, returns typed nullable Arrow-mapped columns (`Int64`, `boolean`, `string`, `float64`, `date`, `datetime64[us]`).
+  - `read_pipeline_input_df()` — internal pipeline reader; **preserves `_row_id`**.
+- **Pandas→DuckDB persistence (`etl/arrow_io.py`):** Explicitly constructs PyArrow tables with null bitmaps so Pandas `float64` `NaN` becomes true SQL `NULL` (verified via `SELECT col IS NULL`).
+- **Preview isolation:** `POST /pipelines/preview` runs ETL in memory or ELT on an ephemeral `:memory:` DuckDB connection (`max 10,000` input rows, `allow_empty=True`), writing zero SQLite rows or DuckDB tables.
 
-Terminal 2:
+## 5. Existing Analytical, AI Chat, Cache & Export Flows
 
-```powershell
-Set-Location D:\full-stack-ai-data-analyst
-npm.cmd --prefix .\frontend install
-npm.cmd --prefix .\frontend run dev
-```
+### 5.1 Legacy CSV Upload & Bounded Cache (`services/csv_cache.py`)
 
-Backend `.env` values are read by `backend/app/ai/client.py`, with `GEMINI_API_KEY` and optional `GEMINI_MODEL`. Normal deterministic analysis, uploads, and recognized overview questions can work without calling Gemini; quantitative AI Chat questions require a configured Gemini key and working API access.
+Legacy `POST /api/v1/datasets` validates UTF-8 CSV (`10 MiB / 100k rows / 100 cols`), persists `data/uploads/<uuid>.csv`, and writes metadata to SQLite (`storage_backend="csv"`). Repeat reads of legacy CSV-only datasets go through `csv_cache.py`:
+- In-process `OrderedDict` protected by `RLock` with per-file fingerprints (`st_dev`, `st_ino`, `st_size`, `st_mtime_ns`, `st_ctime_ns`).
+- Maximum **2 cached dataset entries** and **64 MiB** combined approximate DataFrame size.
+- Returns deep copies to callers so mutations cannot corrupt cached data; invalidates on dataset deletion; parses outside the central lock.
+- Does not persist across restarts or share across worker processes.
 
-## 4. Backend layers
+### 5.2 Deterministic Analysis & Saved Analyses
+
+`POST /api/v1/analysis` reads either legacy CSV or DuckDB-backed datasets through `read_dataset_df()`, validates column/filter/aggregation compatibility via `validate_analysis_plan()`, and executes via Pandas (`execute_analysis()`). Up to 3 grouping columns, 5 metrics, and 10 filters are supported. Saved analyses store `AnalysisRequest` JSON in SQLite and re-compute against current data on rerun.
+
+### 5.3 AI Chat & Local Overview
+
+1. Backend retrieves dataset through `read_dataset_df()` and checks for recognized overview prompts.
+2. **Overview branch:** local profiling returns `model: "local-profile"` without calling Gemini.
+3. **Quantitative branch:** Gemini receives question + schema context and returns a structured plan; backend validates it; Pandas computes verified evidence; Gemini explains up to 10 result rows (falling back to verified evidence if explanation fails).
+4. User and assistant messages (with optional plan/evidence JSON) are persisted in SQLite.
+
+### 5.4 Exports
+
+All exporters re-execute a validated plan via Pandas (`read_dataset_df()` strips `_row_id`):
+- **CSV:** formula-safe UTF-8-BOM output.
+- **PDF:** ReportLab formatted report.
+- **Excel:** XlsxWriter with `strings_to_formulas=False` and `strings_to_urls=False` (`Chart` + `Verified Data` for single chart; `Charts` + `Chart Data` + `Verified Data` for multi-chart/dashboard exports). Truncation metadata is propagated via `X-Export-Truncated` and worksheet labels.
+
+## 6. Locking, Concurrency & Transaction Boundaries
+
+- **Single worker constraint:** Deploy with `--workers 1`; DuckDB fails fast if another process holds the file lock.
+- **`WriterPreferringRWLock` (`etl/duckdb_store.py`):** Concurrent readers use isolated `conn.cursor()` handles; waiting writers block new readers to prevent starvation. Both readers and writers wait up to `2s` before returning `409 code="storage_busy"` (`Retry-After: 2`).
+- **Strict lock order:** Always `DUCKDB_RW_LOCK` → short SQLite write transaction. Readers call `db.expire_all()` after acquiring the lock to revalidate metadata against concurrent deletes.
+- **Pre-allocation & single finalization tx (`etl/engine.py`):**
+  1. Acquire exclusive `DUCKDB_RW_LOCK`.
+  2. Insert `pipeline_runs` (`status="pending"`, pre-allocated IDs, deterministic table names, `intended_raw_table` for all CSV-backed ELT runs, `is_new_source_upload`).
+  3. Validate CSV/steps → `staging` → execute & validate output → `validated` → promote `processed._tmp_<run_hex>` → `processed.ds_<out_hex>` (`promoting`).
+  4. **One SQLite transaction** inserts output `Dataset` (+ creates/upgrades source `Dataset` to `csv+duckdb` for ELT), marks `status="succeeded"`, and prunes unreferenced terminal runs beyond `500`.
+  5. On failure, immediately roll back staging/output/newly-created raw tables and staged CSVs (enqueueing `pending_cleanups` on any failed cleanup).
+
+## 7. Startup Initialization & Crash Recovery
+
+- **Alembic-only schema authority (`backend/app/main.py`):** Runtime `Base.metadata.create_all()` has been removed.
+  - Empty DB → `migrate_database()` (`0001_baseline` → `0002_etl_duckdb`) → open DuckDB → `reconcile_on_startup()`.
+  - DB at Alembic head with valid ETL schema → open DuckDB → `reconcile_on_startup()`.
+  - Verified unmigrated `v0.1.0` DB → logs warning and stays unmodified in legacy-compatible mode (DuckDB not opened).
+  - Incompatible unversioned DB or stale Alembic revision → raises `IncompatibleSchemaError` and refuses startup safely.
+- **Bidirectional recovery (`etl/recovery.py`)** runs under exclusive startup lock before HTTP traffic: reconciles `.deleting` CSVs → non-terminal `pipeline_runs` (abandoned new-ELT uploads, newly materialized raw tables for still-`csv` sources, orphaned outputs, inconsistent runs) → drops `_tmp_*` → processes `pending_cleanups` → scans both DuckDB→SQLite orphans and SQLite→DuckDB/CSV invariants.
+- **Graceful shutdown:** Sets shutdown flag, calls `conn.interrupt()`, waits up to `5s`; if an uninterruptible Pandas thread is still active, leaves the DuckDB handle open for OS teardown.
+
+## 8. Recursive Lineage & Safe Deletion
+
+`DELETE /api/v1/datasets/{id}` enforces leaves-first DAG deletion (`parent_dataset_id ON DELETE RESTRICT` with `PRAGMA foreign_keys=ON`):
+1. Acquire exclusive `DUCKDB_RW_LOCK`.
+2. Compute recursive descendant closure; reject with `409 code="has_dependents"` when descendants exist and `cascade=false`, or `409 code="repair_required"` for `invalid_table_ref`/`invalid_storage_state`.
+3. Rename canonical CSVs (`csv`/`csv+duckdb`) to `.deleting` (reverse-renaming on partial failure; treating `missing_csv` as absent; preserving `unexpected_csv` with a `CRITICAL` log).
+4. **One SQLite transaction:** deletes dependent conversations/messages/saved analyses, nulls `pipelines.source_dataset_id`, marks `pipeline_runs` availability flags `0`, inserts `pending_cleanups`, deletes datasets leaves-first.
+5. **Only after commit:** drops DuckDB tables and unlinks staged CSVs via `process_pending_cleanups()`.
+
+## 9. Backend & Frontend Structure
 
 ```text
 backend/
+  alembic.ini, migrations/        Alembic 0001_baseline & 0002_etl_duckdb
   app/
-    main.py                      FastAPI application, lifespan, middleware
-    api/v1/                      HTTP routers and endpoint handlers
-    schemas/                     Pydantic request/response contract models
-    analytics/                   CSV parsing, plan validation, Pandas executor
-    ai/                          Gemini client, AI planning and explanation
-    services/                    Profiling, cache, overview, report builders
-    models/                      SQLAlchemy models
-    db/                          Database engine and sessions
-    core/                        Config and local request security
-  tests/                         Unit and integration tests
-  pyproject.toml
-  uv.lock
-```
-
-**Separation of responsibilities:**
-
-1. A route accepts an HTTP request and locates the stored dataset.
-2. Pydantic validates request structure and types.
-3. `validate_analysis_plan` checks columns, filter/aggregation compatibility and sort aliases against the DataFrame.
-4. `execute_analysis` applies filters, groups/aggregates, sorts and applies result limits.
-5. The route returns structured data or sends it to a report builder or Gemini explainer.
-
-A user-supplied prompt is not executed as Python code, SQL, or a shell command.
-
-## 5. Frontend modules
-
-```text
+    main.py                       FastAPI app, Alembic startup gate, recovery, error handlers
+    core/                         config.py, errors.py, local_security.py, request_limits.py
+    api/v1/                       datasets, pipelines, analysis, chat, conversations, saved_analyses, exports, health
+    etl/                          constants, schemas, validator, csv_contract, sql_safety, arrow_io, quality,
+                                  pandas_runner, duckdb_runner, duckdb_store, recovery, service, engine
+    services/                     dataset_io, csv_cache, profiling_service, dataset_overview, pdf_report,
+                                  chart_excel, multi_chart_excel, ...
+    models/                       dataset, conversation, message, saved_analysis, pipeline, pipeline_run, pending_cleanup
 frontend/src/
-  App.tsx                        App shell, view switcher and theme
-  pages/
-    DatasetsPage.tsx             Upload, list, preview and profile
-    AnalystPage.tsx              Deterministic analysis, saves and exports
-    ChatPage.tsx                 AI questions and conversation history
-    DashboardPage.tsx            Metrics, filters and charts
+  App.tsx                         5-tab shell (01 Datasets .. 05 Pipelines), theme & view transitions
+  pages/                          DatasetsPage, AnalystPage, ChatPage, DashboardPage, PipelinesPage
   components/
-    charts/VerifiedChart.tsx     Chart modes and Excel export affordance
-    charts/LazyVerifiedChart.tsx Deferred chart loading
-    chat/                       Chat message and conversation UI
-  services/                      Shared HTTP client and typed API wrappers
-  types/                         TypeScript contracts
-  index.css                      Layout, theme and view transitions
+    charts/                       VerifiedChart, LazyVerifiedChart (6 chart modes)
+    chat/                         Chat UI & conversation history
+    pipelines/                    PipelineList, ModeSelector, StepEditor, PreviewDiffPanel, RunHistoryPanel, LineageBadge
+  services/                       api.ts, datasetApi.ts, pipelineApi.ts, activeDataset.ts, ...
+  types/                          dataset.ts, pipeline.ts, ...
 ```
 
-Chart modes exposed by the shared visualization component: **bar, horizontal bar, line, area, pie, donut**. Line/area depend on a useful ordered axis; pie/donut depend on complete additive results with nonnegative values. Charts are rendered from returned Pandas result rows, not invented example data. Only the **Analysis** and **Dashboard** views pass the Excel-export handler; AI Chat does not.
+## 10. Known Architectural Trade-Offs
 
-The app's view transitions use a brief CSS entrance animation and respect `prefers-reduced-motion`; navigation also scrolls to the top with reduced-motion awareness.
-
-## 6. End-to-end data flows
-
-### 6.1 Upload and profile
-
-```mermaid
-sequenceDiagram
-    participant U as Browser
-    participant F as FastAPI
-    participant P as Pandas CSV loader
-    participant D as SQLite
-    participant FS as data/uploads
-    U->>F: POST /api/v1/datasets (multipart CSV)
-    F->>P: Validate and parse bounded CSV
-    P-->>F: DataFrame
-    F->>FS: Persist original CSV under generated UUID
-    F->>D: Persist filename / row-count / column-count
-    F-->>U: 201 + dataset ID
-    U->>F: GET /datasets/{id}/profile
-    F->>FS: Read CSV through bounded cache
-    F->>P: Compute per-column and quality profile
-    F-->>U: Profile JSON
-```
-
-CSV size limit: **10 MiB**; row limit: **100,000**; column limit: **100**. This is a bounded local data-analysis tool, not an unlimited data warehouse.
-
-### 6.2 Deterministic analysis
-
-```mermaid
-sequenceDiagram
-    participant U as Analysis or Dashboard
-    participant F as Analysis API
-    participant V as Plan validator
-    participant P as Pandas executor
-    U->>F: POST /api/v1/analysis with typed plan
-    F->>V: Validate requested columns/operations
-    V-->>F: Valid plan
-    F->>P: Filter, group, aggregate, sort, limit
-    P-->>F: Result rows + evidence counts
-    F-->>U: Verified result JSON
-    U->>U: Table, KPIs, eligible Recharts views
-```
-
-The generic analysis API allows up to three grouping columns and five metrics, but chart and AI-planner requirements can be narrower.
-
-### 6.3 AI question and explanation
-
-1. User selects a dataset and submits a question.
-2. The backend retrieves the dataset and checks whether this is a recognized overview request.
-3. **Overview branch:** local profiling produces a descriptive answer and a `local-profile` label; no Gemini request is made.
-4. **Quantitative branch:** Gemini receives the schema and question and proposes a structured plan. The backend validates that plan, then Pandas executes it.
-5. Gemini is sent **verified evidence** (not the full CSV as part of the implemented planning/explanation flow) to generate an explanation. If explanation fails, a verified-results fallback can be returned.
-6. User and assistant messages, plus any plan/analysis evidence, are stored in SQLite and linked to a conversation.
-
-Supported AI questions are intentionally limited to the planner's implemented filter, group, aggregate and sort operations. It is not a general-purpose data-science coding agent.
-
-### 6.4 Saved analyses
-
-The Analysis module can persist named `AnalysisRequest` plans in SQLite, retrieve them later, rename or update them, and re-run them against the same dataset. Data values are calculated at run time; a saved analysis is **not** a snapshot of a report's results.
-
-### 6.5 Exports
-
-```text
-Verified plan --> Pandas executor
-                    |--> CSV writer: flat returned result data
-                    |--> ReportLab: report PDF
-                    |--> XlsxWriter: Chart + Verified Data worksheets
-                                      (native editable Excel chart)
-```
-
-All exports re-execute a validated plan. Excel chart exports take an additional chart type and metric alias. Chart data is assembled from returned result rows; chart format restrictions are rechecked server-side. When a result is truncated, exports include a truncation header, and Excel marks the data sheet as partial.
-
-## 7. CSV cache design
-
-`backend/app/services/csv_cache.py` uses an in-process `OrderedDict` with an `RLock` and per-file fingerprints (device, inode, size, modification and change times). Each cached DataFrame is **deep-copied before being handed to callers** to prevent accidental mutation of a shared cached object.
-
-- Maximum **2 cached dataset entries**.
-- Maximum **64 MiB** combined approximate in-memory DataFrame size.
-- Revalidates fingerprints; invalidates a removed/deleted dataset.
-- Parses outside the central lock for more responsive concurrent reads.
-- Lives only within one Python process; not a cross-worker or durable cache.
-
-## 8. Data persistence and deletion
-
-SQLite tables store metadata, conversations/messages and saved analysis plans. Actual uploaded CSV content is kept as files in `data/uploads/`. Dataset deletion stages its file, removes dependent SQLite records and then cleans up the staged file, with rollback/recovery handling on failure. `Conversation.messages` has an ORM delete-orphan cascade. See [DATABASE.md](DATABASE.md).
-
-## 9. Security boundaries and limitations
-
-- Local host allowlist and write-origin checks apply to the API; see [SECURITY.md](SECURITY.md).
-- API request sizes and operation-specific request rates are bounded, and exports sanitize spreadsheet formula-like strings.
-- There is **no** account system, tenant isolation, user authorization, hosted deployment architecture, job queue, external cache or background workers in the current implementation.
-- For this reason, do **not** expose the present backend as a public service without authentication, authorization, stronger isolation and deployment controls.
-
-## 10. Verification and next steps
-
-As last reported on **2026-10-17**: backend `pytest` **75 passed**, frontend Vitest **18 passed**, Ruff passed, frontend production build passed, and all six manual browser checks passed. These are a known verified snapshot, not a guarantee of future runs.
-
-Useful commands:
-
-```powershell
-uv run --project .\backend ruff check .\backend\app .\backend\tests
-uv run --project .\backend pytest -q
-npm.cmd --prefix .\frontend run test
-npm.cmd --prefix .\frontend run build
-```
-
-See [API.md](API.md), [ROADMAP.md](ROADMAP.md), [PRD.md](PRD.md) and the [root README](../README.md).
+- Exclusive `DUCKDB_RW_LOCK` is held across in-memory Pandas `ETL` runs (`v0.2.0` race-freedom choice; concurrent requests wait `2s` then receive `409 storage_busy`).
+- Pandas memory usage is best-effort and timeout checks are cooperative between steps.
+- Existing `/api/v1/analysis` reads via `read_dataset_df()` rather than pushing SQL directly into DuckDB.
+- No account system, tenant isolation, job queue, or public deployment architecture is implemented. See [SECURITY.md](SECURITY.md), [DATABASE.md](DATABASE.md), [API.md](API.md), and [ROADMAP.md](ROADMAP.md).
