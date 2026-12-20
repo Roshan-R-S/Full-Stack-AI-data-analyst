@@ -1,287 +1,194 @@
 # API Reference
 
-> **Project:** Full Stack AI Data Analyst
-> **Status:** Implemented local-development API, reviewed against repository `main` on 2026-10-17.
+> **Project:** DATA / ANALYST (`v0.2.0`)
 > **Base URL:** `http://127.0.0.1:8000/api/v1`
 > **Interactive documentation:** `http://127.0.0.1:8000/docs`
 
-The backend uses FastAPI, Pydantic, Pandas and SQLite. The Vite development server proxies `/api` to `http://127.0.0.1:8000`, so the React frontend uses the same `/api/v1/...` routes. This is a **single-user, local-only** API: it does not implement account authentication or authorization.
+This is a **single-user, local-only** FastAPI service. It does not implement account authentication or multi-tenant authorization. Run Uvicorn with `--workers 1`.
 
-## 1. Conventions
+## 1. Conventions & Error Envelopes
 
-- Request and response bodies are JSON unless otherwise specified; CSV upload is `multipart/form-data`, while exports return file bytes.
-- Resource identifiers are UUID strings. Timestamps stored in SQLite are UTC ISO-8601 strings.
-- The API returns conventional statuses such as `200` (success), `201` (created), `204` (deleted), `400` (bad request), `403` (blocked origin), `404` (not found), `413` (too large), `422` (invalid request or analysis), `429` (rate limited), `500`, `502` and `503` (service errors).
-- Error responses generally have a `detail` field. Pydantic's validation errors can instead provide a structured `detail` array.
-- Responses under `/api/` use `Cache-Control: no-store` at the middleware layer.
-- Use `http://127.0.0.1:8000` or `http://localhost:8000` for direct requests. The host/origin restrictions are described in [SECURITY.md](SECURITY.md).
+- Request/response bodies are JSON except CSV uploads (`multipart/form-data`) and export downloads (binary/CSV bytes).
+- Identifiers are UUID strings; timestamps are UTC ISO-8601 strings.
+- Standard errors return `{"detail": "<sanitized message>"}` (or FastAPI's validation array for Pydantic errors).
+- Structured conflict responses (`409`) use a **top-level** envelope via `StructuredHTTPException`:
+  - **Storage/lock busy (`Retry-After: 2`):**
+    `{"detail": "Another DuckDB operation is in progress. Please retry.", "code": "storage_busy"}`
+  - **Non-cascade delete blocked:**
+    `{"detail": "Dataset has dependent processed datasets. Pass cascade=true to delete them.", "code": "has_dependents", "dependents": [{"id": "...", "filename": "...", "layer": "processed", "depth": 1}], "dependent_counts": {"datasets": 1, "conversations": 2, "saved_analyses": 1}}`
+  - **Untrusted/invalid storage state aborting delete:**
+    `{"detail": "Dataset storage state requires repair before deletion.", "code": "repair_required", "dataset_ids": ["..."]}`
+- Common statuses: `200`, `201`, `204`, `400`, `403`, `404`, `409`, `413`, `422`, `429` (`Retry-After`), `500`, `502`, `503`, `504`.
+- Public responses never expose internal `_row_id`, DuckDB table names (`raw.ds_*` / `processed.ds_*`), filesystem paths, or raw cell values.
+- `/api/` responses include `Cache-Control: no-store`.
 
-## 2. Endpoints at a glance
+## 2. Endpoints at a Glance
 
-### System and datasets
-
-| Method | Path | Purpose |
-|---|---|---|
-| `GET` | `/health` | Read service status |
-| `POST` | `/datasets` | Upload a CSV file; returns `201` |
-| `GET` | `/datasets` | List datasets |
-| `GET` | `/datasets/{dataset_id}` | Get dataset metadata |
-| `GET` | `/datasets/{dataset_id}/preview` | Page through CSV rows |
-| `GET` | `/datasets/{dataset_id}/profile` | Get column and quality profile |
-| `DELETE` | `/datasets/{dataset_id}` | Remove a dataset and dependent records; returns `204` |
-
-### Analysis and AI
+### System & Datasets
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/analysis` | Run a validated Pandas analysis |
-| `POST` | `/chat/ask` | Ask a natural-language question and save the exchange |
+| `GET` | `/health` | Service status and version (`0.2.0`) |
+| `POST` | `/datasets` | Legacy CSV upload (`storage_backend="csv"`); returns `201` |
+| `GET` | `/datasets` | List datasets (includes `layer`, `storage_backend`, `storage_status`, `parent_dataset_id`, `pipeline_run_id`, `ingestion_mode`) |
+| `GET` | `/datasets/{dataset_id}` | Dataset metadata |
+| `GET` | `/datasets/{dataset_id}/preview` | Paginated preview (`_row_id` stripped) |
+| `GET` | `/datasets/{dataset_id}/profile` | Column & quality profile (`_row_id` stripped) |
+| `DELETE` | `/datasets/{dataset_id}?cascade=false\|true` | Delete dataset; returns `409 code="has_dependents"` if descendants exist and `cascade=false`, or `204` on success |
 
-### Persistent conversations
+### Pipelines (`/api/v1/pipelines`)
 
-| Method | Path | Purpose |
-|---|---|---|
-| `GET` | `/conversations` | List recent conversations (optional `dataset_id`) |
-| `GET` | `/conversations/{conversation_id}` | Get conversation and messages |
-| `PATCH` | `/conversations/{conversation_id}` | Rename conversation |
-| `DELETE` | `/conversations/{conversation_id}` | Delete conversation; returns `204` |
+Static routes are registered strictly before `/{pipeline_id}`:
 
-### Saved analyses
-
-| Method | Path | Purpose |
-|---|---|---|
-| `POST` | `/saved-analyses` | Save a validated analysis plan; returns `201` |
-| `GET` | `/saved-analyses` | List saved analyses (optional `dataset_id`) |
-| `GET` | `/saved-analyses/{analysis_id}` | Get saved analysis with plan |
-| `PATCH` | `/saved-analyses/{analysis_id}` | Rename a saved analysis |
-| `PUT` | `/saved-analyses/{analysis_id}/plan` | Replace saved analysis plan |
-| `POST` | `/saved-analyses/{analysis_id}/run` | Re-run the saved plan on current data |
-| `DELETE` | `/saved-analyses/{analysis_id}` | Delete a saved analysis; returns `204` |
-
-### Export
-
-| Method | Path | Body | Returns |
+| Order | Method | Path | Purpose |
 |---|---|---|---|
-| `POST` | `/exports/analysis/csv` | `AnalysisRequest` | UTF-8-BOM `.csv` attachment |
-| `POST` | `/exports/analysis/pdf` | `AnalysisRequest` | PDF report attachment |
-| `POST` | `/exports/analysis/xlsx` | `ExcelChartRequest` | `.xlsx` workbook with native chart |
+| 1 | `POST` | `/pipelines/preview` | Zero-write dry-run preview & validation on an existing `dataset_id` (`200`) |
+| 2 | `POST` | `/pipelines/ingest` | Multipart CSV upload (`file`, `mode`, optional `name`, `steps_json`) (`201`) |
+| 3 | `POST` | `/pipelines/run` | Run `etl` or `elt` on an existing `dataset_id` (`pipeline_id` XOR `steps`) (`201`) |
+| 4 | `GET` | `/pipelines/runs` | Paginated run history with filters (`pipeline_id`, `dataset_id`, `mode`, `status`, `limit` 1–100, `offset` ≥ 0) (`200`) |
+| 5 | `GET` | `/pipelines/runs/{run_id}` | Full `PipelineRunDetail` including `steps` snapshot and `validation_report` (`200`) |
+| 6 | `GET` | `/pipelines` | List saved `PipelineSummary[]` (`200`) |
+| 7 | `POST` | `/pipelines` | Create saved pipeline; validates `steps` against `source_dataset_id` if provided (`201`) |
+| 8 | `GET` | `/pipelines/{pipeline_id}` | `PipelineDetail` with latest 10 `recent_runs` (`200`) |
+| 9 | `PUT` | `/pipelines/{pipeline_id}` | Full replacement update; validates `steps` against `source_dataset_id` if provided (`200`) |
+| 10 | `DELETE` | `/pipelines/{pipeline_id}` | Delete pipeline template; sets `pipeline_runs.pipeline_id = NULL` and preserves audit history (`204`) |
 
-All paths above are relative to `/api/v1`.
+*(There are no standalone `/pipelines/validate` or `/datasets/{id}/lineage` endpoints in `v0.2.0`.)*
 
-## 3. CSV upload, preview and profile
+### Analysis, AI Chat, Saved Analyses & Exports
 
-Upload with PowerShell using the real `curl.exe` executable (rather than PowerShell's historical `curl` alias):
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/analysis` | Execute validated Pandas analysis (CSV or DuckDB datasets via `read_dataset_df()`) |
+| `POST` | `/chat/ask` | Natural-language query via Gemini or local dataset overview (`model="local-profile"`) |
+| `GET`, `PATCH`, `DELETE` | `/conversations`, `/conversations/{conversation_id}` | Manage persisted conversations |
+| `GET`, `POST`, `PUT`, `DELETE` | `/saved-analyses`, `/saved-analyses/{id}`, `/saved-analyses/{id}/plan`, `/saved-analyses/{id}/run` | Manage and rerun saved analyses |
+| `POST` | `/exports/analysis/csv` | UTF-8-BOM CSV export (formula-safe) |
+| `POST` | `/exports/analysis/pdf` | Formatted PDF report |
+| `POST` | `/exports/analysis/xlsx` | Single native Excel chart (`plan`, `chart_type`, `metric_alias`) |
+| `POST` | `/exports/analysis/xlsx/multi` | 2–6 chart types for one metric (`plan`, `chart_types`, `metric_alias`) |
+| `POST` | `/exports/analysis/xlsx/dashboard` | 2–6 metric/chart combinations (`plan`, `charts`) |
 
-```powershell
-curl.exe --fail-with-body -F "file=@D:\full-stack-ai-data-analyst\data\samples\sales_sample.csv" http://127.0.0.1:8000/api/v1/datasets
-```
+## 3. Pipeline Endpoint Contracts
 
-The upload response includes `id`, `filename`, `row_count`, `column_count` and `uploaded_at`. Save the returned `id` for later requests.
+### `POST /api/v1/pipelines/preview`
 
-```http
-GET /api/v1/datasets/{dataset_id}/preview?page=1&page_size=20
-GET /api/v1/datasets/{dataset_id}/profile
-```
+Evaluates up to `10,000` input rows (first 10k by `_row_id`) with **zero persistent writes** (`ELT` uses an isolated `:memory:` DuckDB connection). Returns `200 OK` even when the sample yields `0` rows (with a warning message).
 
-- `page` is at least `1`; `page_size` is `1` through `100` (default `20`).
-- Preview response: `dataset_id`, `page`, `page_size`, `total_rows`, `columns`, `rows`.
-- Profile response: `dataset_id` plus profile fields including `row_count`, `column_count`, `missing_cells`, `duplicate_rows` and per-column `name`, `dtype`, `missing`, `unique`.
-- CSV input must be valid UTF-8 and nonempty; enforced limits are **10 MiB uploaded bytes**, **100,000 rows** and **100 columns**. Binary/null-byte inputs are rejected.
-- Deleting a dataset also deletes its associated conversation history and saved analyses; deletion is irreversible via the API.
-
-## 4. Deterministic analysis
-
-### `POST /analysis`
-
-An analysis plan is constructed by the editor or AI planner and executed by Pandas. The API does **not** evaluate arbitrary Python or SQL from client input.
-
-Example using columns from `data/samples/sales_sample.csv`:
-
+Request:
 ```json
 {
-  "dataset_id": "PUT-YOUR-UPLOADED-DATASET-UUID-HERE",
-  "filters": [
-    {"column": "Region", "operator": "eq", "value": "North"}
-  ],
-  "group_by": ["Product"],
-  "metrics": [
-    {"column": "Revenue", "aggregation": "sum", "alias": "total_revenue"}
-  ],
-  "sort": {"column": "total_revenue", "direction": "desc"},
-  "limit": 20
+  "dataset_id": "11111111-1111-1111-1111-111111111111",
+  "mode": "elt",
+  "steps": [
+    { "step_type": "trim_strings", "columns": ["customer"], "case": "lower" },
+    { "step_type": "cast_type", "column": "amount", "target_type": "float", "on_error": "null" }
+  ]
 }
 ```
 
-**Replace the placeholder with an actual UUID** obtained from upload; this example is a request template, not a ready-to-send payload.
-
-### AnalysisRequest validation
-
-| Field | Requirements |
-|---|---|
-| `dataset_id` | Existing dataset UUID |
-| `filters` | Optional; maximum 10 objects |
-| `group_by` | Optional; maximum 3 distinct column names |
-| `metrics` | Required; 1–5 metric specifications |
-| `sort` | Optional column and `asc` / `desc` direction |
-| `limit` | Integer `1`–`100`; defaults to `50` |
-
-**Filter operators:** `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `contains`. The `in` operator requires a list of 1–20 values; numerical comparison requires a numeric source column; `contains` is a case-insensitive literal text search.
-
-**Metric aggregations:** `sum`, `mean`, `min`, `max`, `count`, `nunique`. Numeric aggregations require numeric columns. Each metric has a distinct `alias` matching `[A-Za-z_][A-Za-z0-9_]*`, and aliases cannot duplicate grouping columns.
-
-Response shape:
-
+Response (`200 OK`):
 ```json
 {
-  "dataset_id": "UUID-OF-UPLOADED-DATASET",
-  "source_rows": 100,
-  "matched_rows": 25,
-  "result_count": 1,
-  "returned_rows": 1,
-  "truncated": false,
-  "columns": ["Product", "total_revenue"],
-  "rows": [{"Product": "Widget A", "total_revenue": 1500}]
-}
-```
-
-*The numbers in this response are illustrative, not asserted output from the sample CSV.* `result_count` is the number of groups after filtering and aggregation; `returned_rows` is the number actually included after the `limit`. When `truncated: true`, results represent only a subset of groups.
-
-### PowerShell JSON request
-
-```powershell
-$datasetId = "REPLACE_WITH_REAL_UUID"
-$plan = @{
-  dataset_id = $datasetId
-  group_by = @("Product")
-  metrics = @(@{ column = "Revenue"; aggregation = "sum"; alias = "total_revenue" })
-  sort = @{ column = "total_revenue"; direction = "desc" }
-  limit = 20
-}
-$body = $plan | ConvertTo-Json -Depth 10
-Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/analysis" -Method Post -ContentType "application/json" -Body $body
-```
-
-## 5. AI analyst and conversations
-
-### `POST /chat/ask`
-
-```json
-{
-  "dataset_id": "PUT-YOUR-UPLOADED-DATASET-UUID-HERE",
-  "question": "Which product has the highest total revenue?",
-  "conversation_id": null
-}
-```
-
-- `question` length: **5–500 characters**.
-- `conversation_id` is optional. If supplied, it must point to a conversation belonging to the same dataset.
-- Response fields: `question`, `model`, `answer`, `plan`, `analysis`, `conversation_id`.
-- For supported quantitative requests, Gemini creates a structured plan; the backend validates it; **Pandas computes the values**; Gemini explains the verified results. A failed AI explanation can fall back to the verified evidence.
-- Recognized dataset-overview questions (for example, “What is this data about?”) use a **local deterministic profile** without a Gemini call. These return `model: "local-profile"`, `plan: null`, `analysis: null` and are saved to conversation history.
-- The AI planning path supports one metric, at most one grouping column and up to three filters, within the more general `/analysis` endpoint's wider limits.
-
-### Conversation management
-
-```http
-GET /api/v1/conversations?dataset_id={dataset_id}
-GET /api/v1/conversations/{conversation_id}
-PATCH /api/v1/conversations/{conversation_id}
-DELETE /api/v1/conversations/{conversation_id}
-```
-
-Rename body: `{"title": "Revenue questions"}` (1–120 nonblank characters). The listing is capped at **50** most recently updated conversations. Conversation detail contains a `messages` array, including persisted user and assistant messages and stored plan/analysis data where available.
-
-## 6. Saved analyses
-
-Create:
-
-```json
-{
-  "name": "Revenue by product",
-  "plan": {
-    "dataset_id": "PUT-YOUR-UPLOADED-DATASET-UUID-HERE",
-    "group_by": ["Product"],
-    "metrics": [
-      {"column": "Revenue", "aggregation": "sum", "alias": "total_revenue"}
-    ],
-    "sort": {"column": "total_revenue", "direction": "desc"},
-    "limit": 20
-  }
-}
-```
-
-- `name`: 1–120 characters; the backend rejects all-whitespace names.
-- `GET /saved-analyses` returns up to **100** items (optional dataset filter).
-- `GET /saved-analyses/{analysis_id}` returns metadata and `plan`.
-- Rename with `PATCH` and `{"name": "New name"}`.
-- Update the complete plan with `PUT /saved-analyses/{analysis_id}/plan` and an `AnalysisRequest` object. A saved analysis cannot be moved to a different dataset via this operation.
-- Re-run with `POST /saved-analyses/{analysis_id}/run`; response includes `saved_analysis_id`, `plan`, `analysis`.
-
-## 7. File exports
-
-### CSV and PDF
-
-Send the same `AnalysisRequest` as `/analysis` to:
-
-```http
-POST /api/v1/exports/analysis/csv
-POST /api/v1/exports/analysis/pdf
-```
-
-- CSV contains the verified result columns and rows and is encoded in UTF-8 with BOM, useful for Excel compatibility.
-- PDF is a generated report including analysis context, metrics and returned results; it is **not** an Excel workbook.
-- Both expose `Content-Disposition` for the suggested filename and `X-Export-Truncated: true|false`.
-
-### Native Excel chart workbook
-
-`POST /exports/analysis/xlsx` accepts:
-
-```json
-{
-  "plan": {
-    "dataset_id": "PUT-YOUR-UPLOADED-DATASET-UUID-HERE",
-    "group_by": ["Product"],
-    "metrics": [
-      {"column": "Revenue", "aggregation": "sum", "alias": "total_revenue"}
-    ],
-    "limit": 100
+  "dataset_id": "11111111-1111-1111-1111-111111111111",
+  "mode": "elt",
+  "sample_limited": false,
+  "sampled_rows": 5,
+  "total_rows": 5,
+  "preview_truncated": false,
+  "before_columns": [{ "name": "customer", "dtype": "string" }, { "name": "amount", "dtype": "string" }],
+  "after_columns": [{ "name": "customer", "dtype": "string" }, { "name": "amount", "dtype": "float64" }],
+  "before_rows": [{ "customer": " Alice ", "amount": "120.50" }],
+  "after_rows": [{ "customer": "alice", "amount": 120.5 }],
+  "validation_report": {
+    "rows_in": 5,
+    "rows_out": 5,
+    "rows_dropped": 0,
+    "nulls_before": 0,
+    "nulls_after": 1,
+    "duplicates_removed": 0,
+    "cast_errors_total": 1,
+    "steps": [
+      { "index": 0, "step_type": "trim_strings", "rows_in": 5, "rows_out": 5, "nulls_filled": 0, "duplicates_removed": 0, "cast_errors": 0, "warnings": [] },
+      { "index": 1, "step_type": "cast_type", "rows_in": 5, "rows_out": 5, "nulls_filled": 0, "duplicates_removed": 0, "cast_errors": 1, "warnings": ["1 invalid value(s) coerced to NULL in column 'amount'"] }
+    ]
   },
-  "chart_type": "bar",
-  "metric_alias": "total_revenue"
+  "warnings": []
 }
 ```
 
-Available chart types: `bar` (vertical columns in Excel), `horizontal`, `line`, `area`, `pie`, `donut`. The selected `metric_alias` must match an aggregation defined in the plan. A chart requires **exactly one grouping column** and numeric results.
+### `POST /api/v1/pipelines/ingest`
 
-The exported workbook contains:
+`multipart/form-data` fields:
+- `file`: `.csv` file (≤10 MiB, strict canonical UTF-8/RFC-4180 contract)
+- `mode`: `"etl"` or `"elt"` (form field only; query parameter alone returns `422`)
+- `name`: optional output dataset label (≤255 chars)
+- `steps_json`: JSON array of `PipelineStep` objects (0–25 steps)
 
-1. **Chart** — native editable Excel chart plus the chart's source series.
-2. **Verified Data** — the returned Pandas analysis rows, with a label if the result is partial.
+### `POST /api/v1/pipelines/run`
 
-Pie/donut requires a complete nonnegative `sum` or `count` result with at least two categories and a nonzero total. If more than 12 categories are returned, the top 11 are shown individually and the remainder are grouped as `Other`. Line/area charts require an ordered numeric or recognizable date axis whose grouping column name denotes time/order. Invalid combinations return `422`.
+Requires **exactly one** of `pipeline_id` or `steps` (supplying both or neither returns `422`). Full runs returning `0` rows fail with `422`.
 
-The download button is implemented in **Analysis and Dashboard**, not AI Chat.
+```json
+{
+  "dataset_id": "11111111-1111-1111-1111-111111111111",
+  "pipeline_id": null,
+  "mode": "etl",
+  "output_name": "orders_clean",
+  "steps": [{ "step_type": "deduplicate", "subset": null, "keep": "first" }]
+}
+```
 
-## 8. Limits and error handling
+Both `/ingest` and `/run` return `201 Created`:
+```json
+{
+  "run_id": "22222222-2222-2222-2222-222222222222",
+  "pipeline_id": null,
+  "mode": "etl",
+  "status": "succeeded",
+  "source_dataset_id": "11111111-1111-1111-1111-111111111111",
+  "output_dataset": {
+    "id": "33333333-3333-3333-3333-333333333333",
+    "filename": "orders_clean",
+    "row_count": 3,
+    "column_count": 5,
+    "layer": "processed",
+    "storage_backend": "duckdb",
+    "storage_status": "ok",
+    "parent_dataset_id": "11111111-1111-1111-1111-111111111111",
+    "pipeline_run_id": "22222222-2222-2222-2222-222222222222",
+    "ingestion_mode": "etl",
+    "uploaded_at": "2026-12-20T00:00:00+00:00"
+  },
+  "duration_ms": 15,
+  "validation_report": { "...": "same shape as /preview" }
+}
+```
 
-| Limit / condition | Implemented behavior |
-|---|---|
-| CSV upload greater than 10 MiB | `413` |
-| More than 100,000 rows / 100 columns | Rejected during CSV validation |
-| Non-existent dataset / conversation / saved analysis | Typically `404` |
-| Invalid columns, aggregations, filters, chart suitability | `422` |
-| Gemini unconfigured | `503` for quantitative AI questions |
-| Gemini planning failure | `502` |
-| Excessive requests | `429` with `Retry-After` |
-| JSON body over 64 KiB / upload HTTP body over 12 MiB | `413` at request guard |
+### `GET /api/v1/pipelines/runs`
 
-The local request guard applies approximate **per-process, per-operation** rate limits, not user-specific quotas (12 AI asks, 60 analysis calls, 30 exports, 30 saved reruns, 12 uploads per 60 seconds). This is **not authentication**.
+Query parameters: `pipeline_id`, `dataset_id` (matches `source_dataset_id OR output_dataset_id`), `mode` (`etl|elt`), `status` (`pending|staging|validated|promoting|succeeded|failed`), `limit` (1–100, default 20), `offset` (≥0). Returns `{items, total, limit, offset}`.
 
-## 9. Related documentation
+## 4. Transformation Step Reference
 
-- [Architecture](ARCHITECTURE.md)
-- [Database](DATABASE.md)
-- [Product requirements](PRD.md)
-- [Roadmap](ROADMAP.md)
-- [Security](SECURITY.md)
-- [Root README](../README.md)
+Up to **25 steps**; `extra="forbid"`; strict Pydantic types (`bool` rejected for numeric values); exact case-sensitive column matching updated sequentially after `rename_columns`:
+
+- `trim_strings`: `{step_type: "trim_strings", columns: string[], case: "none"|"lower"|"upper"}`
+- `drop_nulls`: `{step_type: "drop_nulls", columns: string[], how: "any"|"all"}`
+- `fill_nulls`: `{step_type: "fill_nulls", column: string, value: str|int|float|bool}`
+- `deduplicate`: `{step_type: "deduplicate", subset: string[]|null, keep: "first"|"last"}`
+- `cast_type`: `{step_type: "cast_type", column: string, target_type: "string"|"int"|"float"|"bool"|"date"|"timestamp", on_error: "null"|"fail"}`
+- `rename_columns`: `{step_type: "rename_columns", mapping: Record<string, string>}`
+- `drop_columns`: `{step_type: "drop_columns", columns: string[]}`
+- `filter_rows`: `{step_type: "filter_rows", filter: {column, operator: "eq"|"ne"|"gt"|"gte"|"lt"|"lte"|"in"|"contains", value}}`
+
+## 5. Limits & Rate Budgets
+
+| Control | Limit | Status |
+|---|---|---|
+| JSON body / Multipart upload body / CSV file | `64 KiB` / `12 MiB` / `10 MiB` | `413` |
+| Parsed CSV dimensions | `100,000` data rows, `100` columns | `422` |
+| Preview sample / output / response / cell | `10,000` in / `100` out / `256 KiB` / `500` chars | Truncated flags |
+| `DUCKDB_RW_LOCK` wait (readers & writers) | `2s` | `409` (`storage_busy`, `Retry-After: 2`) |
+| Pipeline timeout | `30s` (DuckDB `interrupt()`, cooperative Pandas) | `504` |
+| Rate limits (60s sliding window) | `pipeline-run: 12`, `pipeline-preview: 30`, `upload: 12`, `gemini: 12`, `analysis: 60`, `export: 30`, `saved-run: 30` | `429` (`Retry-After`) |

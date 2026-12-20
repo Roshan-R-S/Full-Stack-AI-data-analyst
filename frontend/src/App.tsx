@@ -173,7 +173,7 @@ export default function App() {
       </main>
 
       <footer className="footer">
-        <span>AI DATA ANALYST / PHASE 05</span>
+        <span>DATA / ANALYST — v0.2.0</span>
         <span>BUILT FOR CLARITY.</span>
       </footer>
     </div>

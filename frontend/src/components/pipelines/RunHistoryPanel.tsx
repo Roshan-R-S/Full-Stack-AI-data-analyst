@@ -268,24 +268,29 @@ export default function RunHistoryPanel({
             </p>
           )}
 
-          {selectedRun.source_dataset_id && selectedRun.source_dataset_available && (
-            <button
-              type="button"
-              className="nd-outline small-btn"
-              onClick={() => onInspectDataset(selectedRun.source_dataset_id!)}
-            >
-              INSPECT SOURCE DATASET
-            </button>
-          )}
+          {((selectedRun.source_dataset_id && selectedRun.source_dataset_available) ||
+            (selectedRun.output_dataset_id && selectedRun.output_dataset_available)) && (
+            <div className="action-row">
+              {selectedRun.source_dataset_id && selectedRun.source_dataset_available && (
+                <button
+                  type="button"
+                  className="nd-outline small-btn"
+                  onClick={() => onInspectDataset(selectedRun.source_dataset_id!)}
+                >
+                  INSPECT SOURCE DATASET
+                </button>
+              )}
 
-          {selectedRun.output_dataset_id && selectedRun.output_dataset_available && (
-            <button
-              type="button"
-              className="nd-outline small-btn"
-              onClick={() => onInspectDataset(selectedRun.output_dataset_id!)}
-            >
-              INSPECT OUTPUT DATASET
-            </button>
+              {selectedRun.output_dataset_id && selectedRun.output_dataset_available && (
+                <button
+                  type="button"
+                  className="nd-outline small-btn"
+                  onClick={() => onInspectDataset(selectedRun.output_dataset_id!)}
+                >
+                  INSPECT OUTPUT DATASET
+                </button>
+              )}
+            </div>
           )}
 
           <div className="run-steps-snapshot">
