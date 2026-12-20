@@ -172,6 +172,7 @@ def test_sanitized_v010_fixture_stamps_and_upgrades_preserving_data(tmp_path: Pa
         assert conn.execute("SELECT COUNT(*) FROM conversation_messages").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM saved_analyses").fetchone()[0] == 1
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
         # Existing storage_status declared type is VARCHAR(24).
         cols = {c[1]: c[2] for c in conn.execute("PRAGMA table_info('datasets')").fetchall()}
@@ -248,6 +249,18 @@ def test_migration_against_copy_of_real_local_db(tmp_path: Path):
     copied_db = backup_sqlite_db(DATABASE_FILE, backup_dir=tmp_path)
 
     with sqlite3.connect(f"file:{copied_db}?mode=ro", uri=True) as before:
+        has_alembic = before.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='alembic_version'"
+        ).fetchone()
+        if has_alembic is not None:
+            rev_row = before.execute("SELECT version_num FROM alembic_version").fetchone()
+            rev = rev_row[0] if rev_row else None
+            pytest.skip(
+                f"Local data/app.db is already migrated (alembic_version={rev!r}); "
+                "self-contained v0.1.0 baseline upgrade is covered by "
+                "test_sanitized_v010_fixture_stamps_and_upgrades_preserving_data."
+            )
+
         counts_before = {
             t: before.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]
             for t in ("datasets", "conversations", "conversation_messages", "saved_analyses")
