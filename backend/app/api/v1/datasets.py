@@ -41,6 +41,12 @@ def serialize_dataset(dataset: Dataset) -> dict:
         "row_count": dataset.row_count,
         "column_count": dataset.column_count,
         "uploaded_at": dataset.uploaded_at,
+        "layer": dataset.layer,
+        "storage_backend": dataset.storage_backend,
+        "storage_status": dataset.storage_status,
+        "parent_dataset_id": dataset.parent_dataset_id,
+        "pipeline_run_id": dataset.pipeline_run_id,
+        "ingestion_mode": dataset.ingestion_mode,
     }
 
 
@@ -59,8 +65,8 @@ def get_dataset_or_404(
     return dataset
 
 
-def read_stored_dataset(dataset_id: str) -> pd.DataFrame:
-    return read_dataset_df(dataset_id, upload_dir=UPLOAD_DIR)
+def read_stored_dataset(dataset_id: str, db: Session) -> pd.DataFrame:
+    return read_dataset_df(dataset_id, db, upload_dir=UPLOAD_DIR)
 
 
 @router.post("", status_code=201)
@@ -181,7 +187,7 @@ def preview_dataset(
     db: Session = Depends(get_db),
 ):
     get_dataset_or_404(dataset_id, db)
-    df = read_stored_dataset(dataset_id)
+    df = read_stored_dataset(dataset_id, db)
 
     start = (page - 1) * page_size
     subset = df.iloc[start:start + page_size]
@@ -209,7 +215,7 @@ def get_profile(
     db: Session = Depends(get_db),
 ):
     get_dataset_or_404(dataset_id, db)
-    df = read_stored_dataset(dataset_id)
+    df = read_stored_dataset(dataset_id, db)
 
     return {
         "dataset_id": dataset_id,
@@ -220,8 +226,14 @@ def get_profile(
 @router.delete("/{dataset_id}", status_code=204)
 def delete_dataset(
     dataset_id: str,
+    cascade: bool = Query(default=False),
     db: Session = Depends(get_db),
 ):
-    dataset = get_dataset_or_404(dataset_id, db)
-    delete_dataset_artifacts(dataset, db, upload_dir=UPLOAD_DIR)
+    get_dataset_or_404(dataset_id, db)
+    delete_dataset_artifacts(
+        dataset_id,
+        db,
+        cascade=cascade,
+        upload_dir=UPLOAD_DIR,
+    )
     return Response(status_code=204)

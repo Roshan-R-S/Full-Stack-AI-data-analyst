@@ -64,7 +64,7 @@ def export_analysis_csv(
     dataset_id = str(request.dataset_id)
 
     get_dataset_or_404(dataset_id, db)
-    dataframe = read_stored_dataset(dataset_id)
+    dataframe = read_stored_dataset(dataset_id, db)
 
     try:
         analysis = execute_analysis(dataframe, request)
@@ -110,7 +110,7 @@ def export_analysis_pdf(
     dataset_id = str(request.dataset_id)
 
     dataset = get_dataset_or_404(dataset_id, db)
-    dataframe = read_stored_dataset(dataset_id)
+    dataframe = read_stored_dataset(dataset_id, db)
 
     try:
         analysis = execute_analysis(dataframe, request)
@@ -145,7 +145,7 @@ def export_analysis_xlsx(
     dataset_id = str(request.plan.dataset_id)
     get_dataset_or_404(dataset_id, db)
 
-    dataframe = read_stored_dataset(dataset_id)
+    dataframe = read_stored_dataset(dataset_id, db)
 
     try:
         analysis = execute_analysis(dataframe, request.plan)
@@ -184,7 +184,7 @@ def export_analysis_multi_xlsx(
     dataset_id = str(request.plan.dataset_id)
     get_dataset_or_404(dataset_id, db)
 
-    dataframe = read_stored_dataset(dataset_id)
+    dataframe = read_stored_dataset(dataset_id, db)
 
     try:
         analysis = execute_analysis(dataframe, request.plan)
@@ -241,7 +241,7 @@ def export_dashboard_xlsx(
     dataset_id = str(request.plan.dataset_id)
     get_dataset_or_404(dataset_id, db)
 
-    dataframe = read_stored_dataset(dataset_id)
+    dataframe = read_stored_dataset(dataset_id, db)
 
     try:
         analysis = execute_analysis(dataframe, request.plan)

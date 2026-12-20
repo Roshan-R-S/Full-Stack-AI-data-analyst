@@ -49,7 +49,7 @@ def client(monkeypatch):
     monkeypatch.setattr(
         export_api,
         "read_stored_dataset",
-        lambda _id: dataframe.copy(),
+        lambda _id, _db=None: dataframe.copy(),
     )
 
     app = FastAPI()

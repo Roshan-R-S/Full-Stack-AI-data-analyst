@@ -52,7 +52,7 @@ def ask_ai(
                 detail="Conversation not found for this dataset.",
             )
 
-    df = read_stored_dataset(dataset_id)
+    df = read_stored_dataset(dataset_id, db)
 
     if is_overview_question(request.question):
         explanation = describe_dataset(df)

@@ -57,7 +57,7 @@ def check_plan(
     dataset_id = str(plan.dataset_id)
 
     get_dataset_or_404(dataset_id, db)
-    dataframe = read_stored_dataset(dataset_id)
+    dataframe = read_stored_dataset(dataset_id, db)
 
     try:
         validate_analysis_plan(dataframe, plan)
@@ -191,7 +191,7 @@ def rerun_saved_analysis(
         item.plan_json
     )
 
-    dataframe = read_stored_dataset(item.dataset_id)
+    dataframe = read_stored_dataset(item.dataset_id, db)
 
     try:
         result = execute_analysis(dataframe, plan)

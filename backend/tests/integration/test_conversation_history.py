@@ -43,7 +43,7 @@ def client(monkeypatch):
     app.dependency_overrides[get_db] = override_db
 
     monkeypatch.setattr(
-        chat_api, "read_stored_dataset", lambda _id: object()
+        chat_api, "read_stored_dataset", lambda _id, _db=None: object()
     )
     monkeypatch.setattr(
         chat_api, "get_gemini_client", lambda: object()

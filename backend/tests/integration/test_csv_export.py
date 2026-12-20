@@ -46,7 +46,7 @@ def client(monkeypatch):
     monkeypatch.setattr(
         export_api,
         "read_stored_dataset",
-        lambda _id: pd.DataFrame({
+        lambda _id, _db=None: pd.DataFrame({
             "Region": ["East", "West", "=2+3"],
             "Revenue": [100, -20, 30],
         }),

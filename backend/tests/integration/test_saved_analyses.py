@@ -53,7 +53,7 @@ def client(monkeypatch):
     monkeypatch.setattr(
         saved_api,
         "read_stored_dataset",
-        lambda _id: pd.DataFrame({
+        lambda _id, _db=None: pd.DataFrame({
             "Segment": ["A", "B", "A"],
             "Revenue": [100, 50, 200],
         }),
