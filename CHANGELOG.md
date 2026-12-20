@@ -31,11 +31,11 @@ All notable changes to DATA / ANALYST are documented in this file.
   - Backward-compatible `ApiError` extension preserving optional `code` and structured `payload`.
 - **Documentation & Tests:**
   - Updated `README.md` and `docs/{API,ARCHITECTURE,DATABASE,PRD,ROADMAP,SECURITY}.md`; added `docs/RELEASE_NOTES_v0.2.0.md`.
-  - Expanded suite to `176` backend tests and `54` frontend tests.
+  - Expanded suite to `176` collected backend tests (`175 passed, 1 skipped, 1 warning` — pre-existing Starlette/`httpx` deprecation warning; `test_migration_against_copy_of_real_local_db` skips when local `data/app.db` is absent or already migrated, while the self-contained `v0.1.0` fixture migration test continues to run) and `54` frontend tests. *(Known verification caveat: live Gemini-backed pipeline planning was not exercised during deterministic ETL/ELT verification.)*
 
 ### Changed
 - `backend/app/main.py` now uses Alembic exclusively for schema initialization (removed runtime `Base.metadata.create_all()`).
-- Bumped version strings to `0.2.0` (`backend/pyproject.toml`, `backend/app/main.py`, `backend/app/api/v1/health.py`, `frontend/package.json`) and updated app footer to `DATA / ANALYST — v0.2.0`.
+- Bumped version strings to `0.2.0` (`backend/pyproject.toml`, `backend/app/main.py`, `backend/app/api/v1/health.py`, `frontend/package.json`, `frontend/package-lock.json`) and updated app footer to `DATA / ANALYST — v0.2.0`.
 - Added `.action-row` flex spacing around inspect buttons in `RunHistoryPanel.tsx`.
 - All existing `v0.1.0` dataset, analysis, chat, saved-analysis, and export endpoints read seamlessly through `read_dataset_df()` across both CSV and DuckDB datasets.
 
@@ -44,6 +44,7 @@ All notable changes to DATA / ANALYST are documented in this file.
 - `CsvListInput` in `StepEditor.tsx` preventing trailing commas from being stripped during typing.
 - `db.expire_all()` lock-first metadata revalidation in `preview_pipeline()` and `execute_pipeline_run()`.
 - Dynamic runtime resolution of `PREVIEW_MAX_OUTPUT_ROWS` and `PREVIEW_MAX_RESPONSE_BYTES` in `_truncate_preview_rows()`.
+- Pipeline workspace control-height and spacing normalization, consistent step-editor alignment, and responsive layout/mobile overflow fixes (`frontend/src/index.css`).
 
 ## [0.1.0] - 2026-10-18
 

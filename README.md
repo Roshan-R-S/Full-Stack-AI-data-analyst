@@ -267,7 +267,7 @@ npm.cmd --prefix .\frontend run build
 | Check | Result |
 | --- | --- |
 | Backend Ruff (`app`, `migrations`, `tests`) | Passed (`All checks passed!`) |
-| Backend `pytest -q` | `176 passed, 1 warning` (pre-existing `StarletteDeprecationWarning` in `fastapi/testclient.py:1`) |
+| Backend `pytest -q` | `176` collected (`175 passed, 1 skipped, 1 warning` — pre-existing `StarletteDeprecationWarning` for `httpx` in `fastapi/testclient.py:1`; `test_migration_against_copy_of_real_local_db` skips when local `data/app.db` is absent or already migrated, while the self-contained `v0.1.0` fixture migration test continues to run) |
 | Frontend Vitest | `11/11` test files, `54/54` tests passed |
 | TypeScript (`tsc --noEmit`) & Vite build | Passed |
 | Isolated E2E (HTTP + Playwright MCP browser) | Verified CSV upload, preview (zero writes), Pandas ETL & DuckDB ELT runs, `Int64` & leading-zero preservation, zero `_row_id` leakage, Analysis, local AI Chat overview (`local-profile`), CSV/PDF/single-chart XLSX/multi-chart XLSX exports on DuckDB processed datasets, failed ingest rollback, pipeline delete preserving history, and two-step cascade delete (`CANCEL` + `CASCADE DELETE ALL`). Live `data/app.db` SHA-256 unchanged. |

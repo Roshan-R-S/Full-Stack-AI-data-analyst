@@ -1,7 +1,7 @@
 # DATA / ANALYST `v0.2.0` — Release Notes
 
 **Release date:** 2026-12-20
-**Branch:** `feat/etl-v020`
+**Branch:** `main`
 
 `v0.2.0` evolves DATA / ANALYST from a CSV analysis workspace into a local-first **data engineering and analytics platform** by adding a shared declarative **ETL/ELT pipeline engine**, **DuckDB** analytical storage, **Alembic** migrations, deterministic crash recovery, dataset lineage, and the new **`05 / PIPELINES`** workspace — while keeping all `v0.1.0` features intact.
 
@@ -41,7 +41,7 @@
 | Check | Result |
 |---|---|
 | Backend Ruff (`app`, `migrations`, `tests`) | Passed (`All checks passed!`) |
-| Backend `pytest -q` | `176 passed, 1 warning` (pre-existing `StarletteDeprecationWarning`) |
+| Backend `pytest -q` | `176` collected (`175 passed, 1 skipped, 1 warning` — pre-existing `StarletteDeprecationWarning` for `httpx`; `test_migration_against_copy_of_real_local_db` skips when local `data/app.db` is absent or already migrated, while the self-contained `v0.1.0` fixture migration test continues to run) |
 | Frontend Vitest | `11/11` files, `54/54` tests passed |
 | TypeScript (`tsc --noEmit`) & Vite build | Passed |
 | Isolated E2E (HTTP + Playwright MCP browser) | Passed across upload, preview (zero writes), ETL & ELT runs, `Int64`/leading-zero checks, zero `_row_id` leakage, Analysis, local AI Chat overview, CSV/PDF/single-chart XLSX/multi-chart XLSX exports, failed ingest rollback, pipeline delete preserving history, and two-step cascade delete. Live `data/app.db` SHA-256 unchanged. |
